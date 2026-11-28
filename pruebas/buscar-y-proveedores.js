@@ -345,8 +345,7 @@ print(json.dumps({'hojas': wb.sheetnames, 'head': rows[0] if rows else [], 'rows
   await settle(page, 600);
   const before = calls.length;
   check(/El buscador también busca en lo que trae cada factura, pero 4 facturas todavía no tienen sus artículos leídos\. Leerlos solos/.test(await txt(page, '#f-sum')), 'en pausa: dice cuántas faltan y ofrece «Leerlos solos»');
-  if (!/sin sus artículos leídos/.test(await txt(page, '#todo'))) await page.click('[data-act="todo-all"]').catch(() => {});
-  check(/4 facturas sin sus artículos leídos: el buscador no ve lo que traen\s*Leerlos solos/.test(await txt(page, '#todo')), '«Para hacer» también lo dice, con «Leerlos solos»');
+  check(/Para hacer\s*Artículos de las facturas: faltan 4 de 7\. En pausa\.\s*Leerlos solos/.test(await txt(page, '#todo')), '«Para hacer» dice arriba cuántas faltan de cuántas (4 de 7), con «Leerlos solos»');
   await page.waitForTimeout(3500);
   check(calls.length === before, 'en pausa no lee nada');
   for (let k = 0; k < 3; k++) answers.push({ articulos: [{ cantidad: String(k + 1), unidad: 'qq', descripcion: 'CEMENTO GRIS LOTE ' + (k + 1), precio: '500.00', importe: (500 * (k + 1)).toFixed(2) }] });
@@ -357,15 +356,16 @@ print(json.dumps({'hojas': wb.sheetnames, 'head': rows[0] if rows else [], 'rows
   const claimed = (await docs(page, 'invoices')).find((i) => i.id === seeded[3]);
   check(!Array.isArray(claimed.items) && calls.length === before + 3, 'la que otro aparato ya está leyendo no se lee otra vez');
   await settle(page, 600);
-  check(/Faltan los artículos de 1 factura: se están leyendo solos, de una en una\. Pausar/.test(await txt(page, '#f-sum')) && /1 factura de antes: se están leyendo solos sus artículos, para buscarlas por lo que traen\s*Pausar/.test(await txt(page, '#todo')), 'mientras tanto dice que se están leyendo solos, con «Pausar»');
+  check(/Faltan los artículos de 1 factura: se están leyendo solos, de una en una\. Pausar/.test(await txt(page, '#f-sum')) && /Artículos de las facturas: faltan 1 de 7\. Se están leyendo solos, de una en una\.\s*Pausar/.test(await txt(page, '#todo')) && Number(await page.getAttribute('#todo-items .ti-bar', 'aria-valuenow')) === 6, 'mientras tanto dice que se están leyendo solos, con «Pausar»');
   check((await ids()).filter((x) => seeded.includes(x)).length === 3, 'y el buscador ya las encuentra por lo que traen');
   await page.screenshot({ path: path.join(OUT, 'solos.png') });
   await page.click('#f-sum [data-act="items-auto-off"]');
   await settle(page);
-  check(/1 factura todavía no tiene sus artículos leídos\. Leerlos solos/.test(await txt(page, '#f-sum')) && await page.evaluate(() => localStorage.getItem('facturas.articulosSolos')) === '0', '«Pausar» las detiene');
+  check(/1 factura todavía no tiene sus artículos leídos\. Leerlos solos/.test(await txt(page, '#f-sum')) && /faltan 1 de 7\. En pausa\.\s*Leerlos solos/.test(await txt(page, '#todo')) && await page.evaluate(() => localStorage.getItem('facturas.articulosSolos')) === '0', '«Pausar» las detiene');
   await page.click('#settings-btn');
   await page.waitForSelector('#st-items-auto');
   check(!(await page.isChecked('#st-items-auto')), 'en Ajustes, la casilla «Leer solos los artículos de las facturas de antes» sigue lo mismo');
+  check(await txt(page, '#st-items-status') === 'Faltan los artículos de 1 de 7 facturas. En pausa.', 'y debajo dice cuántas faltan');
   await page.check('#st-items-auto');
   await page.click('#settings-form button[type="submit"]');
   await page.waitForSelector('#settings-form', { state: 'detached' });
@@ -377,6 +377,34 @@ print(json.dumps({'hojas': wb.sheetnames, 'head': rows[0] if rows else [], 'rows
   const nueva = await page.evaluate(async (x) => { const r = RT.db.collection('invoices').doc(); await r.set({ projectId: x.e, supplier: 'Ferretería Gama', rnc: '131000222', number: 'B0100009030', date: x.d, amount: 5200, currency: 'DOP', itbis: 0, ai: 'done', notInvoice: false, fileId: x.f, fileType: 'image/png', thumbId: null, pages: 1, createdAt: '2026-11-21T10:00:00.000Z' }); return r.id; }, { e: I.e, d: dayIso(-2), f: i3doc.fileId });
   const rn = await waitUntil(async () => { const x = await inv(page, nueva); return x && Array.isArray(x.items) && x.items.length ? x : null; }, 30000);
   check(rn && rn.items[0].desc === 'TUBO PVC 4 PULGADAS' && calls.length === before2 + 1, 'sin tocar nada (viene encendido), la factura de antes se lee sola');
+  // Cuando no falta ninguna: avisa y lo dice en «Para hacer» hasta que se toca «Ok».
+  answers.push({ articulos: [{ cantidad: '2', unidad: 'cubetas', descripcion: 'PINTURA ESMALTE GRIS', precio: '900.00', importe: '1800.00' }] });
+  await page.evaluate((id) => RT.db.doc('invoices/' + id).update({ itemsClaim: 'otroaparato|1' }), seeded[3]);
+  const lastOne = await waitUntil(async () => { const x = await inv(page, seeded[3]); return x && Array.isArray(x.items) && x.items.length ? x : null; }, 30000);
+  check(!!lastOne, 'pasado el rato, la que tenía otro aparato también se lee');
+  await waitUntil(async () => /listos/.test(await txt(page, '#todo')), 5000);
+  check(/Artículos de las facturas: listos\. No falta ninguna: las 8 tienen sus artículos leídos, y el buscador las encuentra por lo que traen\.\s*Ok/.test(await txt(page, '#todo')), '«Para hacer» dice que no falta ninguna (las 8)');
+  check(/Listo: ya se leyeron los artículos de todas las facturas \(8\)/.test(await txt(page, '#toast')), 'y avisa al terminar');
+  await page.screenshot({ path: path.join(OUT, 'listos.png') });
+  await page.click('[data-act="items-done-ok"]');
+  await settle(page);
+  check(!(await page.$('#todo-items')), 'con «Ok» se quita');
+  // Un aparato sin la clave: también ve cuántas faltan, y si otro aparato las está leyendo.
+  await page.click('#settings-btn');
+  await page.waitForSelector('#st-key');
+  await page.fill('#st-key', '');
+  await page.click('#settings-form button[type="submit"]');
+  await page.waitForSelector('#settings-form', { state: 'detached' });
+  const sinClave = await page.evaluate(async (x) => { const r = RT.db.collection('invoices').doc(); await r.set({ projectId: x.e, supplier: 'Ferretería Gama', rnc: '131000222', number: 'B0100009040', date: x.d, amount: 700, currency: 'DOP', itbis: 0, ai: 'done', notInvoice: false, fileId: x.f, fileType: 'image/png', thumbId: null, pages: 1, createdAt: '2026-11-22T10:00:00.000Z' }); return r.id; }, { e: I.e, d: dayIso(-2), f: i3doc.fileId });
+  await waitUntil(async () => /faltan 1 de 9/.test(await txt(page, '#todo')), 5000);
+  check(/Artículos de las facturas: faltan 1 de 9\. Se leen solos en el aparato que tiene la clave de API, mientras la app está abierta ahí\./.test(await txt(page, '#todo')), 'sin la clave: dice cuántas faltan y que se leen en el aparato que tiene la clave');
+  await page.evaluate((id) => RT.db.doc('invoices/' + id).update({ itemsClaim: 'otroaparato|' + Date.now() }), sinClave);
+  await waitUntil(async () => /otro aparato/.test(await txt(page, '#todo')), 5000);
+  check(/Artículos de las facturas: faltan 1 de 9\. Se están leyendo en otro aparato\./.test(await txt(page, '#todo')), 'y si otro aparato las está leyendo, lo dice');
+  await page.click('#settings-btn');
+  await page.waitForSelector('#st-items-status');
+  check(await txt(page, '#st-items-status') === 'Faltan los artículos de 1 de 9 facturas. Se leen en el aparato que tiene la clave de API.', 'en Ajustes también');
+  await page.click('.sheet-h [data-act="sheet-close"]');
 
   console.log('problemas:', problems.length ? problems : 'ninguno');
   await browser.close();

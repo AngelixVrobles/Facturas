@@ -10,7 +10,7 @@ const LIB = {
   qrgen: 'js/qr.js',
 };
 const PDF_CREATOR = 'Facturas de Proyectos';
-const APP_VERSION = '1.39.1';
+const APP_VERSION = '1.39.2';
 const SVG = (d) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
   lock: SVG('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>'),
@@ -1341,7 +1341,6 @@ function renderTodo(D) {
   const rows = [];
   if (unread.length) rows.push(ai.hasKey() ? row(unread.length, plural(unread.length, 'factura sin leer', 'facturas sin leer'), b('read-all', 'Leer todas'))
     : row(unread.length, `${plural(unread.length, 'factura', 'facturas')} sin datos. Con la clave de API se llenan solas.`, b('settings', 'Ajustes')));
-  { const n = itemsAutoList(D).length; if (n) rows.push(itemsAutoOn() ? row(n, `${plural(n, 'factura de antes', 'facturas de antes')}: se están leyendo solos sus artículos, para buscarlas por lo que traen`, b('items-auto-off', 'Pausar')) : row(n, `${plural(n, 'factura', 'facturas')} sin sus artículos leídos: el buscador no ve lo que traen`, b('items-auto-on', 'Leerlos solos'))); }
   if (review.length) rows.push(row(review.length, plural(review.length, 'factura con algo que revisar', 'facturas con algo que revisar'), b('focus', 'Ver', ' data-f="revisar"'), 'warn'));
   if (noOrd.length) rows.push(row(noOrd.length, plural(noOrd.length, 'factura sin orden de compra', 'facturas sin orden de compra'), b('focus', 'Ver', ' data-f="sinorden"'), 'warn'));
   const condWait = D.conduces.filter((c) => !c.invoiceId && c.ai !== 'pending' && !c.equipo);
@@ -1381,13 +1380,14 @@ function renderTodo(D) {
   if (repPend.length) { const who = uniqList(repPend.map((i) => i.paidBy || '')); rows.push(row(repPend.length, `${plural(repPend.length, 'factura', 'facturas')} por reponer${who.length === 1 ? ' a ' + esc(who[0]) : ` a ${who.length} personas`} · <b class="mono">${esc(totalStr(repPend, 'toPay'))}</b>`, b('tab', 'Ver', ' data-tab="pagos"'))); }
   const infD = infDue();
   if (infD && todayISO() >= infD) rows.push(row('!', `Toca el informe quincenal para el jefe (el último fue ${esc(infRange(S.inf.lastFrom, S.inf.lastTo).toLowerCase())})`, b('inf-open', 'Hacer informe', '', ' primary'), 'now'));
-  el.hidden = !rows.length;
+  const itemsLine = itemsLineHTML(D);
+  el.hidden = !rows.length && !itemsLine;
   // Lo urgente arriba; si son muchas, se ven las primeras y «Ver todo».
   const RANK = { now: 0, warn: 1, ok: 2 };
   const ranked = rows.map((h, k) => ({ h, k, r: (RANK[(/class="todo-row ([a-z]*)/.exec(h) || [])[1]] ?? 3) })).sort((a, b) => a.r - b.r || a.k - b.k).map((x) => x.h);
   const LIMIT = 3, shown = S.todoAll || ranked.length <= LIMIT + 1 ? ranked : ranked.slice(0, LIMIT);
   const more = ranked.length > LIMIT + 1 ? `<div class="todo-more"><button type="button" class="link" data-act="todo-all">${S.todoAll ? 'Ver menos' : `Ver todo (${ranked.length})`}</button></div>` : '';
-  el.innerHTML = rows.length ? `<div class="todo"><h2>Para hacer</h2>${shown.join('')}${more}</div>` : '';
+  el.innerHTML = rows.length || itemsLine ? `<div class="todo"><h2>Para hacer</h2>${itemsLine}${shown.join('')}${more}</div>` : '';
 }
 
 function renderQueue() {
@@ -3170,6 +3170,7 @@ async function openSettings() {
         <div class="field full"><label for="st-model">Modelo</label><select id="st-model">${models}</select></div>
         <label class="field full check-row"><input type="checkbox" id="st-items-auto"${itemsAutoOn() ? ' checked' : ''}><span>Leer solos los artículos de las facturas de antes<small>Para buscarlas por lo que traen. Se leen de una en una mientras la app está abierta en este aparato; cada una cuesta más o menos lo mismo que leerla otra vez.</small></span></label>
       </div>
+      <p class="usage" id="st-items-status">${esc(itemsStatusText(derive()))}</p>
       <div class="actions"><button type="button" class="btn" data-act="ai-test">${ICON.spark} Probar la clave</button></div>
       <p class="usage" id="st-ai-status"></p>
       <h3 class="h2">Órdenes de compra</h3>
@@ -3916,6 +3917,39 @@ async function itemsAutoStep() {
   if (r !== 'done') itemsAutoFails.set(next.id, (itemsAutoFails.get(next.id) || 0) + 1);
   scheduleRender();
   scheduleItemsAuto(r === 'done' ? 600 : 15000);
+}
+// Cuántas facturas faltan por leer sus artículos, de cuántas (las nunca leídas van aparte, con «Leer todas»), en todos los
+// aparatos: en el que tiene la clave se están leyendo; en los demás se ve cómo avanza (y si otro aparato las está leyendo).
+function itemsStatus(D) {
+  const pool = D.invoices.filter((i) => !i.notInvoice && i.ai !== 'pending' && (!!i.xmlId || readableFile(i)) && !needsReading(i));
+  const left = pool.filter((i) => !Array.isArray(i.items));
+  return { total: pool.length, left: left.length, elsewhere: left.some(claimedByOther) };
+}
+const LS_ITEMS_OK = 'facturas.articulosListoVisto';
+let itemsLeftPrev = null;
+function itemsLineHTML(D) {
+  const st = itemsStatus(D);
+  if (!st.total) return '';
+  // Cuando se terminan, avisa una vez; y el «listos» se queda hasta que se toca «Ok».
+  if (itemsLeftPrev > 0 && !st.left) toast(`Listo: ya se leyeron los artículos de todas las facturas (${st.total}). El buscador las encuentra por lo que traen.`);
+  itemsLeftPrev = st.left;
+  if (st.left) lsSet(LS_ITEMS_OK, '');
+  const pct = Math.round(((st.total - st.left) / st.total) * 100);
+  const bar = `<span class="ti-bar" role="progressbar" aria-label="Artículos leídos" aria-valuemin="0" aria-valuemax="${st.total}" aria-valuenow="${st.total - st.left}"><i style="width:${pct}%"></i></span>`;
+  if (!st.left) return lsGet(LS_ITEMS_OK) ? '' : `<div class="todo-items done" id="todo-items"><span class="grow"><b>Artículos de las facturas: listos.</b> No falta ninguna: las ${st.total} tienen sus artículos leídos, y el buscador las encuentra por lo que traen.</span><button type="button" class="btn sm" data-act="items-done-ok">Ok</button>${bar}</div>`;
+  const btn = (act, label) => `<button type="button" class="btn sm" data-act="${act}">${label}</button>`;
+  let tail = 'Se están leyendo solos, de una en una.', b2 = btn('items-auto-off', 'Pausar');
+  if (!ai.hasKey()) { tail = st.elsewhere ? 'Se están leyendo en otro aparato.' : 'Se leen solos en el aparato que tiene la clave de API, mientras la app está abierta ahí.'; b2 = ''; }
+  else if (!itemsAutoOn()) { tail = 'En pausa.'; b2 = btn('items-auto-on', 'Leerlos solos'); }
+  else if (S.aiState !== 'ok') { tail = 'La lectura se detuvo: mira el aviso de arriba.'; b2 = ''; }
+  else if (!navigator.onLine) { tail = 'Sin internet: sigue sola cuando vuelva.'; b2 = ''; }
+  return `<div class="todo-items" id="todo-items"><span class="grow"><b>Artículos de las facturas: faltan ${st.left} de ${st.total}.</b> ${tail}</span>${b2}${bar}</div>`;
+}
+function itemsStatusText(D) {
+  const st = itemsStatus(D);
+  if (!st.total) return '';
+  if (!st.left) return `Listo: no falta ninguna, las ${st.total} facturas tienen sus artículos leídos.`;
+  return `Faltan los artículos de ${st.left} de ${st.total} facturas.` + (!ai.hasKey() ? ' Se leen en el aparato que tiene la clave de API.' : !itemsAutoOn() ? ' En pausa.' : ' Se están leyendo solos.');
 }
 // Las que no se pudieron leer por falta de internet se leen solas cuando vuelve la conexión.
 function retryOffline() {
@@ -7732,6 +7766,7 @@ function onClick(e) {
     case 'list-xlsx': exportListExcel(); break;
     case 'items-auto-on': setItemsAuto(true); toast('Listo: los artículos se van a leer solos, de una en una, mientras la app esté abierta.'); break;
     case 'items-auto-off': setItemsAuto(false); toast('En pausa. Para seguir, toca «Leerlos solos».'); break;
+    case 'items-done-ok': lsSet(LS_ITEMS_OK, '1'); renderAll(); break;
     case 'items-read-order': { const D = derive(), o = D.orderById.get(id); if (o) readItemsMany(orderUnread(o, D)); break; }
     case 'inv-items-read': { const i = S.invoices.find((x) => x.id === id); if (i) readItemsMany([i]); break; }
     case 'pay-del': S.payDel = true; renderAll(); break;
