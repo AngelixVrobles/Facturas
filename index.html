@@ -862,6 +862,23 @@ input[type="date"]::-webkit-calendar-picker-indicator { margin: 0 0 0 4px; paddi
 .o-pick .sup-add { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 13px; color: var(--accent); }
 .o-pick .sup-add svg { width: 14px; height: 14px; }
 .sup-facts { margin: 0; }
+/* 1.40: facturas y órdenes por mes, y la entrega del mes. */
+.month + .month { margin-top: 20px; }
+.month-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 4px 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.month-h h2 { margin: 0; font: 750 17px/1.2 var(--font-display); font-stretch: 108%; }
+.month-h .m-meta { color: var(--muted); font: 13px/1.3 var(--font-data); }
+.month-h .btn { margin-left: auto; }
+.m-state { display: inline-flex; align-items: center; font: 650 11.5px/1 var(--font-body); padding: 4px 8px; border-radius: 999px; letter-spacing: .01em; white-space: nowrap; border: 0; }
+.m-state.por { color: var(--pend); background: var(--pend-bg); }
+.m-state.ok { color: var(--paid); background: var(--paid-bg); cursor: pointer; }
+.m-state.cur { color: var(--muted); background: var(--surface); }
+.month.closed .month-h { background: color-mix(in srgb, var(--paid-bg) 60%, var(--surface-2)); }
+.month > .group:first-of-type { margin-top: 0; }
+.ent-sum { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 15px; }
+.ent-left { margin: 4px 0; font-size: 14px; }
+.ent-left ul { margin: 4px 0 0; padding-left: 20px; color: var(--muted); }
+.ent-left li { margin: 2px 0; }
+.ent-before { margin-top: 4px; }
 </style>
 </head>
 <body>

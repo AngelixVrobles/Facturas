@@ -170,7 +170,7 @@ print(' '.join(str(c) for r in list(ws.iter_rows(values_only=True))[:4] for c in
   await page.click('[data-act="filter"][data-f="pendientes"]');
   await page.click(`#f-chips [data-p="${ids.pB}"]`);
   await settle(page, 800);
-  check((await page.$$('#f-list [data-act="open-inv"]')).length === 60 && /Ver 12 más/.test(await page.textContent('#f-list')), 'con 72 facturas pendientes se ven 60 y «Ver 12 más»');
+  check((await page.$$('#f-list [data-act="open-inv"]')).length === 62 && /Ver 10 más/.test(await page.textContent('#f-list')), 'con 72 facturas pendientes (70 de noviembre y 2 de octubre, cada mes aparte) se ven 60 de noviembre con «Ver 10 más» y las 2 de octubre');
   await page.click('[data-act="new-pay-from"]');
   await page.waitForSelector('#pick-form');
   const picked = await page.$$eval('#sheet-root input[data-pick="inv"]', (bs) => bs.filter((b) => b.checked).length);

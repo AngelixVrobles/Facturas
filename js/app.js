@@ -10,7 +10,7 @@ const LIB = {
   qrgen: 'js/qr.js',
 };
 const PDF_CREATOR = 'Facturas de Proyectos';
-const APP_VERSION = '1.39.2';
+const APP_VERSION = '1.40.0';
 const SVG = (d) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
   lock: SVG('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>'),
@@ -101,8 +101,8 @@ const DEFAULT_ORDER_NOTE = 'Toda factura recibida por compras deberá estar acom
 
 const S = {
   tab: 'facturas', filter: 'pendientes', projectFilter: 'all', search: '', paymentId: null,
-  projects: [], invoices: [], payments: [], orders: [], conduces: [], workers: [], asistencia: [], suppliers: [], envios: [], papelera: [], traslados: [], creditos: [], settings: {}, attRules: {}, digi: {}, bk: {}, inf: {}, condCfg: {}, envioPending: null, got: { projects: false, invoices: false, payments: false, orders: false, conduces: false, workers: false, asistencia: false, suppliers: false, envios: false, papelera: false, traslados: false, creditos: false },
-  attProject: '', attSheet: '', attDay: 0, orderFilter: 'todas', orderSearch: '', orderProject: 'all', orderReq: '', orderReqName: '', itemsProg: null, condFilter: 'esperando', crAll: false, condSearch: '', condProject: 'all', trProject: 'all', trSearch: '', sort: { inv: null, cond: null, ord: null, tr: null }, sel: new Set(), todoAll: false, focus: null, invOrder: 'all', dateFilter: '', dateFrom: '', dateTo: '', showAll: new Set(),
+  projects: [], invoices: [], payments: [], orders: [], conduces: [], workers: [], asistencia: [], suppliers: [], envios: [], papelera: [], traslados: [], creditos: [], entregas: [], settings: {}, attRules: {}, digi: {}, bk: {}, inf: {}, condCfg: {}, envioPending: null, got: { projects: false, invoices: false, payments: false, orders: false, conduces: false, workers: false, asistencia: false, suppliers: false, envios: false, papelera: false, traslados: false, creditos: false },
+  attProject: '', attSheet: '', attDay: 0, orderFilter: 'todas', orderSearch: '', orderProject: 'all', orderReq: '', orderReqName: '', itemsProg: null, monthOpen: new Set(), condFilter: 'esperando', crAll: false, condSearch: '', condProject: 'all', trProject: 'all', trSearch: '', sort: { inv: null, cond: null, ord: null, tr: null }, sel: new Set(), todoAll: false, focus: null, invOrder: 'all', dateFilter: '', dateFrom: '', dateTo: '', showAll: new Set(),
   dbState: 'loading', aiState: 'ok', queue: [], sheet: null, payDel: false, busyPdf: false, pdfMsg: '',
   updateReg: null, updating: false, ready: null, restoreFile: null,
 };
@@ -228,7 +228,23 @@ function derive() {
     return { ...c, uses, used, refunded, balance: round2(Math.max(0, (isNum(c.amount) ? c.amount : 0) - used - refunded)), project: projById.get(c.projectId) || null };
   }).sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')));
   const creditById = new Map(credits.map((c) => [c.id, c]));
-  return { projects: projects.map((p) => projById.get(p.id)), projById, invoices, orders, orderById, invByOrder, condByOrder, credits, creditById, namesByRnc, firstOrderAt, conduces, condByInv, suppliers, supByRnc, supFor, envios, companyRnc: RD.normRnc(S.settings.companyRnc) };
+  // La entrega del mes: cada mes se entregan sus órdenes de compra con sus facturas, y al entregarlo queda cerrado. Lo que
+  // se entregó queda en su entrega; lo que llegó después con fecha de un mes ya entregado va con el próximo mes abierto.
+  const entregas = (S.entregas || []).filter((e) => /^\d{4}-\d{2}$/.test(e.month || '')).sort((a, b) => b.month.localeCompare(a.month));
+  const entByMonth = new Map(entregas.map((e) => [e.month, e]));
+  const entOf = new Map();
+  for (const e of entregas) for (const id of [...(e.invoiceIds || []), ...(e.orderIds || [])]) entOf.set(id, e);
+  const nextOpen = (ym) => { let m = ym; for (let k = 0; k < 240 && entByMonth.has(m); k++) m = ymAdd(m, 1); return m; };
+  const placeIn = (x, day) => {
+    const e = entOf.get(x.id);
+    if (e) { x.entrega = e; x.mes = e.month; return; }
+    const m = String(day || '').slice(0, 7);
+    x.entrega = null;
+    x.mes = /^\d{4}-\d{2}$/.test(m) ? (entByMonth.has(m) ? nextOpen(m) : m) : '';
+  };
+  for (const i of invoices) placeIn(i, invDay(i));
+  for (const o of orders) placeIn(o, ymd(o.date) ? o.date : String(o.createdAt || '').slice(0, 10));
+  return { entregas, entByMonth, projects: projects.map((p) => projById.get(p.id)), projById, invoices, orders, orderById, invByOrder, condByOrder, credits, creditById, namesByRnc, firstOrderAt, conduces, condByInv, suppliers, supByRnc, supFor, envios, companyRnc: RD.normRnc(S.settings.companyRnc) };
 }
 function reviewFlags(i, D) {
   const r = [];
@@ -272,7 +288,7 @@ function orderCandidates(i, D) {
   const names = [i.supplier, ...((i.rnc && D.namesByRnc.get(i.rnc)) || [])].filter(Boolean);
   if (!names.length) return [];
   const used = (o) => ((D.invByOrder.get(o.id) || []).length ? 1 : 0);
-  return D.orders.filter((o) => o.status !== 'anulada' && (!i.projectId || o.projectId === i.projectId) && names.some((n) => sameName(o.supplier, n)))
+  return D.orders.filter((o) => o.status !== 'anulada' && (!o.entrega || o.id === i.orderId) && (!i.projectId || o.projectId === i.projectId) && names.some((n) => sameName(o.supplier, n)))
     .sort((a, b) => orderFit(b, i) - orderFit(a, i) || used(a) - used(b) || (Number(b.number) || 0) - (Number(a.number) || 0));
 }
 // Cuánto de lo que pidió la orden trae la factura (por sus artículos): 2 todo, 1 una parte, 0 nada o no se sabe.
@@ -283,7 +299,7 @@ function orderFit(o, i) {
   const got = want.filter((w) => i.items.some((x) => sameItem(w, x))).length;
   return got === want.length ? 2 : got ? 1 : 0;
 }
-function needsOrder(i, D) { return !!(D.firstOrderAt && !i.order && !i.noOrder && !isCreditNcf(i.number) && String(i.createdAt || '') >= D.firstOrderAt); }
+function needsOrder(i, D) { return !!(D.firstOrderAt && !i.order && !i.noOrder && !i.entrega && !isCreditNcf(i.number) && String(i.createdAt || '') >= D.firstOrderAt); }
 function fmtQty(q) { if (typeof q === 'number') return new Intl.NumberFormat('es-DO', { maximumFractionDigits: 3 }).format(q); return String(q == null ? '' : q); }
 // Número de orden escrito por el proveedor ("OC-0012", "0012"), por ejemplo en <NumeroOrdenCompra> del XML.
 function orderByNumberText(text, projectId) {
@@ -381,7 +397,7 @@ const autoClaims = new Map();
 function soleOpenOrder(inv, D) {
   const names = [inv.supplier, ...((inv.rnc && D.namesByRnc.get(inv.rnc)) || [])].filter(Boolean);
   if (!names.length) return null;
-  const open = D.orders.filter((o) => (o.status === 'enviada' || o.status === 'autorizada') && !(D.invByOrder.get(o.id) || []).some((x) => x.id !== inv.id)
+  const open = D.orders.filter((o) => (o.status === 'enviada' || o.status === 'autorizada') && !o.entrega && !(D.invByOrder.get(o.id) || []).some((x) => x.id !== inv.id)
     && !(autoClaims.has(o.id) && autoClaims.get(o.id) !== inv.id)
     && (!inv.projectId || o.projectId === inv.projectId) && names.some((n) => sameName(o.supplier, n)));
   return open.length === 1 ? open[0] : null;
@@ -634,7 +650,7 @@ function orderLoad(o, D, plus) {
 function condOrderFor(c, D, added = new Map()) {
   const names = [c.supplier, ...((c.rnc && D.namesByRnc.get(c.rnc)) || [])].filter(Boolean);
   if (!names.length) return null;
-  let open = D.orders.filter((o) => (o.status === 'enviada' || o.status === 'autorizada') && !orderHasInv(o, D) && (!c.projectId || o.projectId === c.projectId)
+  let open = D.orders.filter((o) => (o.status === 'enviada' || o.status === 'autorizada') && !o.entrega && !orderHasInv(o, D) && (!c.projectId || o.projectId === c.projectId)
     && !(ymd(o.date) && ymd(c.date) && o.date > c.date) && names.some((n) => sameName(o.supplier, n)));
   // Las órdenes que dicen otro material no son de este conduce.
   const words = matWords(c.material);
@@ -651,7 +667,7 @@ function condOrderFor(c, D, added = new Map()) {
 // Las órdenes con conduce que quedaron a medias: el último conduce llegó hace 2 días o más y falta material.
 function ordersHalf(D) {
   const lim = addDays(todayISO(), -2);
-  return D.orders.filter((o) => o.status !== 'anulada' && !orderHasInv(o, D) && orderConds0(o, D).length).map((o) => ({ o, l: orderLoad(o, D) }))
+  return D.orders.filter((o) => o.status !== 'anulada' && !o.entrega && !orderHasInv(o, D) && orderConds0(o, D).length).map((o) => ({ o, l: orderLoad(o, D) }))
     .filter((x) => x.l.has && !x.l.full && orderConds0(x.o, D).reduce((m, c) => (String(c.date || '') > m ? String(c.date) : m), '') <= lim)
     .sort((a, b) => String(a.o.date || '').localeCompare(String(b.o.date || '')));
 }
@@ -723,7 +739,7 @@ function inDates(i) {
   if (!S.dateFilter) return true;
   const d = invDay(i);
   if (S.dateFilter === 'range') return (!S.dateFrom || d >= S.dateFrom) && (!S.dateTo || d <= S.dateTo);
-  return d.slice(0, 7) === S.dateFilter;
+  return (i.mes || d.slice(0, 7)) === S.dateFilter;
 }
 function dateLabel() {
   if (!S.dateFilter) return '';
@@ -776,6 +792,34 @@ function groupByProject(list, D) {
   if (none.items.length) out.unshift(none);
   return out;
 }
+// Los meses: del más nuevo al más viejo; cada uno con su estado (por entregar, este mes o entregado).
+const ymAdd = (ym, n) => { const [y, m] = String(ym).split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const dayMonFmt = new Intl.DateTimeFormat('es-DO', { day: 'numeric', month: 'short' });
+const fmtDayMon = (s) => { const d = ymd(s); return d ? dayMonFmt.format(d).replace(/\./g, '') : ''; };
+function byMonth(list) {
+  const m = new Map();
+  for (const x of list) { const k = x.mes || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(x); }
+  return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([ym, items]) => ({ ym, items }));
+}
+// Un mes entregado sale recogido; se abre con «Ver» (o solo, al buscar).
+const monthShown = (ym, D, force, scope) => !D.entByMonth.has(ym) || force || S.monthOpen.has(scope + ':' + ym) || (scope === 'f' && S.dateFilter === ym);
+function monthSectionHTML(ym, D, meta, inner, force, scope) {
+  const ent = D.entByMonth.get(ym), cur = todayISO().slice(0, 7);
+  const state = ent ? `<button type="button" class="m-state ok" data-act="ent-open" data-m="${ym}" title="Ver la entrega">Entregado el ${esc(fmtDayMon(ent.date))}</button>`
+    : !ym ? '' : ym < cur ? '<span class="m-state por">Por entregar</span>' : ym === cur ? '<span class="m-state cur">Este mes</span>' : '';
+  const act = ent ? (force ? '' : `<button type="button" class="btn sm ghost" data-act="month-toggle" data-m="${scope}:${ym}" aria-expanded="${inner ? 'true' : 'false'}">${inner ? 'Ocultar' : 'Ver'}</button>`)
+    : canEdit() && ym && ym <= cur ? `<button type="button" class="btn sm" data-act="ent-open" data-m="${ym}">Entregar</button>` : '';
+  return `<section class="month${ent ? ' closed' : ''}" data-m="${esc(ym)}"><div class="month-h"><h2>${esc(ym ? monthName(ym) : 'Sin fecha')}</h2>${state}<span class="m-meta">${esc(meta)}</span>${act}</div>${inner}</section>`;
+}
+// Los meses abiertos (sin entregar) que tienen órdenes o facturas, del más nuevo al más viejo.
+function monthsToDeliver(D) {
+  const m = new Map();
+  const add = (ym, k) => { if (!ym) return; const x = m.get(ym) || { ym, nOrd: 0, nInv: 0 }; x[k]++; m.set(ym, x); };
+  for (const o of D.orders) if (!o.entrega && o.status !== 'anulada') add(o.mes, 'nOrd');
+  for (const i of D.invoices) if (!i.entrega && !i.notInvoice) add(i.mes, 'nInv');
+  return [...m.values()].sort((a, b) => b.ym.localeCompare(a.ym));
+}
+const monthCountText = (x) => [x.nOrd ? plural(x.nOrd, 'orden de compra', 'órdenes de compra') : '', x.nInv ? plural(x.nInv, 'factura', 'facturas') : ''].filter(Boolean).join(' y ');
 function payInvoices(pay, D) { const ids = new Set(Array.isArray(pay.invoiceIds) ? pay.invoiceIds : []); return D.invoices.filter((i) => ids.has(i.id)); }
 function inProject(i) { return S.projectFilter === 'all' || (S.projectFilter === 'none' ? !i.project : i.projectId === S.projectFilter); }
 const FOCUS = {
@@ -1106,7 +1150,7 @@ function invStepsHTML(i, D) {
   const st = (cls, label, title) => `<span class="st ${cls}" title="${esc(title)}">${cls === 'ok' ? ICON.check : ''}${esc(label)}</span>`;
   return `<div class="steps" id="inv-steps">${[
     flags.length ? st('todo', 'Datos', 'Revisar: ' + flags.join(', ')) : st('ok', 'Datos', 'Datos completos'),
-    i.order ? st(i.orders.every((o) => o.status === 'autorizada') ? 'ok' : 'todo', 'Orden', i.orders.map((o) => orderNo(o) + ' ' + (ORDER_LABEL[o.status] || '').toLowerCase()).join(', ')) : needsOrder(i, D) ? st('todo', 'Orden', 'Falta la orden de compra') : st('na', 'Sin orden', 'No lleva orden de compra'),
+    i.order ? st(i.orders.every((o) => o.status === 'autorizada') ? 'ok' : 'todo', 'Orden', i.orders.map((o) => orderNo(o) + ' ' + (ORDER_LABEL[o.status] || '').toLowerCase()).join(', ')) : needsOrder(i, D) ? st('todo', 'Orden', 'Falta la orden de compra') : i.entrega && !i.noOrder ? st('na', 'Sin orden', 'Se entregó sin orden de compra') : st('na', 'Sin orden', 'No lleva orden de compra'),
     i.notInvoice ? '' : i.envio ? st('ok', 'Digitadora', 'Ya se le mandó a la digitadora') : st('todo', 'Digitadora', 'Falta mandarla a la digitadora'),
     i.status === 'pagada' ? st('ok', 'Pago', 'Pagada') : st('todo', 'Pago', INV_LABEL[i.status]),
   ].join('')}</div>`;
@@ -1274,7 +1318,7 @@ function renderFacturas(D) {
   // Fechas: por mes (de la fecha de la factura) o de un día a otro.
   const fd = $('#f-dates');
   if (D.invoices.length && !S.focus) {
-    const months = [...new Set(D.invoices.map((i) => invDay(i).slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort().reverse();
+    const months = [...new Set(D.invoices.map((i) => i.mes || invDay(i).slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort().reverse();
     if (S.dateFilter && S.dateFilter !== 'range' && !months.includes(S.dateFilter)) months.unshift(S.dateFilter);
     const opts = [['', 'Todas las fechas'], ...months.map((m) => [m, monthName(m)]), ['range', 'Elegir fechas…']];
     const sig = JSON.stringify([opts, S.dateFilter, S.dateFrom, S.dateTo]);
@@ -1314,11 +1358,12 @@ function renderFacturas(D) {
   for (const id of [...S.sel]) if (!vis.has(id)) S.sel.delete(id);
   const cards = (items, key) => ((sh) => (wide() ? invTableHTML(sh, D, key, { words }) : sh.map((i) => cardHTML(i, D, { hideProject: true, words })).join('')))(items.length <= LIM || S.showAll.has(key) ? items : items.slice(0, LIM))
     + (items.length > LIM && !S.showAll.has(key) ? `<button type="button" class="btn sm more" data-act="more" data-k="${esc(key)}">Ver ${items.length - LIM} más</button>` : '');
-  if (S.projectFilter === 'all') {
-    el.innerHTML = groupByProject(list, D).map((g) => `<section class="group"><h2 class="group-h">${g.color ? `<i class="dot" style="--c:${g.color}"></i>` : '<i class="dot ring"></i>'}<span class="gname">${esc(g.name)}</span><span class="gmeta">${g.items.length} · ${esc(totalStr(g.items, 'toPay'))}</span></h2><div class="list">${cards(g.items, g.id)}</div></section>`).join('');
-  } else {
-    el.innerHTML = `<div class="list">${cards(list, 'p:' + S.projectFilter)}</div>`;
-  }
+  // Divididas por mes (el más nuevo arriba) y, dentro de cada mes, por proyecto.
+  const force = !!q || !!S.focus;
+  const body = (items, mk) => (S.projectFilter === 'all'
+    ? groupByProject(items, D).map((g) => `<section class="group"><h2 class="group-h">${g.color ? `<i class="dot" style="--c:${g.color}"></i>` : '<i class="dot ring"></i>'}<span class="gname">${esc(g.name)}</span><span class="gmeta">${g.items.length} · ${esc(totalStr(g.items, 'toPay'))}</span></h2><div class="list">${cards(g.items, mk + ':' + g.id)}</div></section>`).join('')
+    : `<div class="list">${cards(items, mk + ':p:' + S.projectFilter)}</div>`);
+  el.innerHTML = byMonth(list).map(({ ym, items }) => monthSectionHTML(ym, D, `${plural(items.length, 'factura', 'facturas')} · ${totalStr(items, 'toPay')}`, monthShown(ym, D, force, 'f') ? body(items, ym || 'sf') : '', force, 'f')).join('');
 }
 
 /* ---------- para hacer ---------- */
@@ -1327,18 +1372,20 @@ function readyToPay(i, D) { return i.status === 'pendiente' && isNum(i.amount) &
 function renderTodo(D) {
   const el = $('#todo');
   if (!el) return;
-  if (!S.got.invoices || !S.got.orders || !S.got.payments || !S.got.conduces || !S.got.envios || !canEdit()) { el.hidden = true; el.innerHTML = ''; return; }
+  if (!S.got.invoices || !S.got.orders || !S.got.payments || !S.got.conduces || !S.got.envios || !S.got.entregas || !canEdit()) { el.hidden = true; el.innerHTML = ''; return; }
   const live = D.invoices.filter((i) => i.status !== 'pagada');
   const unread = live.filter((i) => needsReading(i) && i.ai !== 'pending');
   const review = live.filter((i) => reviewFlags(i, D).some((f) => f !== 'Sin orden'));
   const noOrd = live.filter((i) => needsOrder(i, D));
-  const toSign = D.orders.filter((o) => o.status === 'borrador' || o.status === 'enviada');
+  const toSign = D.orders.filter((o) => (o.status === 'borrador' || o.status === 'enviada') && !o.entrega);
   const waiting = D.orders.filter((o) => orderWaitsInv(o, D));
   const ready = D.invoices.filter((i) => readyToPay(i, D));
   const presented = S.payments.filter((p) => p.status === 'presentado');
   const row = (n, text, btn, cls = '') => `<div class="todo-row ${cls}"><span class="n">${n}</span><span class="grow">${text}</span>${btn}</div>`;
   const b = (act, label, extra = '', cls = '') => `<button type="button" class="btn sm${cls}" data-act="${act}"${extra}>${label}</button>`;
   const rows = [];
+  { const cur = todayISO().slice(0, 7), pend = monthsToDeliver(D).filter((x) => x.ym < cur);
+    if (pend.length) { const last = pend[0]; rows.push(row(pend.length === 1 ? '!' : pend.length, pend.length === 1 ? `<b>${esc(monthName(last.ym))}</b> sin entregar: ${esc(monthCountText(last))}` : `${pend.length} meses sin entregar (de ${esc(monthName(pend[pend.length - 1].ym).toLowerCase())} a ${esc(monthName(last.ym).toLowerCase())})`, b('ent-open', 'Entregar', ` data-m="${last.ym}"`), 'now')); } }
   if (unread.length) rows.push(ai.hasKey() ? row(unread.length, plural(unread.length, 'factura sin leer', 'facturas sin leer'), b('read-all', 'Leer todas'))
     : row(unread.length, `${plural(unread.length, 'factura', 'facturas')} sin datos. Con la clave de API se llenan solas.`, b('settings', 'Ajustes')));
   if (review.length) rows.push(row(review.length, plural(review.length, 'factura con algo que revisar', 'facturas con algo que revisar'), b('focus', 'Ver', ' data-f="revisar"'), 'warn'));
@@ -1774,7 +1821,7 @@ const orderHasInv = (o, D) => (D.invByOrder.get(o.id) || []).length > 0;
 // Órdenes de transporte de material: llegan con conduces y la factura viene cuando se paga. No es que falte la factura.
 const orderConds0 = (o, D) => (D.condByOrder && D.condByOrder.get(o.id)) || [];
 // Las facturas que faltan: las de las órdenes sin factura, menos las de transporte (esa factura llega al final, con el pago).
-const orderWaitsInv = (o, D) => o.status !== 'anulada' && !orderHasInv(o, D) && !isTransportOrder(o);
+const orderWaitsInv = (o, D) => o.status !== 'anulada' && !o.entrega && !orderHasInv(o, D) && !isTransportOrder(o);
 const daysSince = (iso) => (ymd(iso) ? Math.round((ymd(todayISO()) - ymd(iso)) / 864e5) : null);
 const agoText = (iso) => { const d = daysSince(iso); return d == null || d < 0 ? '' : d === 0 ? 'de hoy' : d === 1 ? 'de ayer' : `hace ${d} días`; };
 function missingBySupplier(list, D) {
@@ -1855,8 +1902,8 @@ function renderOrdenes(D) {
       if (rf.dataset.sig !== sig) { rf.dataset.sig = sig; rf.innerHTML = `<label class="o-req-pick"><span>Solicitante</span><select id="o-req">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === (S.orderReq || '') ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`; }
     } else { rf.hidden = true; rf.innerHTML = ''; rf.dataset.sig = ''; }
   }
-  const groupOf = (o) => (o.status === 'anulada' ? 'anuladas' : orderHasInv(o, D) ? 'confactura' : isTransportOrder(o) ? 'transporte' : 'sinfactura');
-  const toSignOf = (o) => o.status === 'borrador' || o.status === 'enviada';
+  const groupOf = (o) => (o.status === 'anulada' ? 'anuladas' : orderHasInv(o, D) ? 'confactura' : o.entrega ? 'entregadas' : isTransportOrder(o) ? 'transporte' : 'sinfactura');
+  const toSignOf = (o) => (o.status === 'borrador' || o.status === 'enviada') && !o.entrega;
   if (S.orderFilter === 'conconduce') S.orderFilter = 'transporte';
   if (!['sinfactura', 'transporte', 'confactura', 'todas', 'porfirmar'].includes(S.orderFilter)) S.orderFilter = 'todas';
   const counts = { sinfactura: 0, transporte: 0, confactura: 0, todas: base.length };
@@ -1890,27 +1937,105 @@ function renderOrdenes(D) {
     const loads = new Map(list.map((o) => [o.id, orderLoad(o, D)]));
     const nFull = list.filter((o) => { const l = loads.get(o.id); return l.has && l.full && !l.over; }).length;
     el.innerHTML = `<p class="hint o-note">Transporte de material: entrega solo conduces, uno por viaje (una orden de 10 m³ son 2 conduces de 5 m³; una de 5 m³, 1 conduce), y la factura llega al final, con el pago. Por eso aquí no cuentan como facturas que faltan. Cuando una orden tiene todos sus conduces queda <b>Completa</b>: solo le falta la factura.${nFull ? ` Completas: ${nFull}.` : ''} Entre todas: ${esc(plural(allC.length, 'conduce', 'conduces'))}${allC.some((c) => isNum(c.total)) ? ' por <b class="mono">' + esc(totalStr(allC, 'total')) + '</b>' : ''}.</p>`
-      + missingBySupplier(list, D).map((g) => { const cs = g.items.flatMap((o) => orderConds0(o, D)); const items = [...g.items].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+      + byMonth(list).map(({ ym, items: mo }) => monthSectionHTML(ym, D, plural(mo.length, 'orden', 'órdenes'), !monthShown(ym, D, !!q, 'o') ? '' : missingBySupplier(mo, D).map((g) => { const cs = g.items.flatMap((o) => orderConds0(o, D)); const items = [...g.items].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
         const full = g.items.filter((o) => { const l = loads.get(o.id); return l.has && l.full && !l.over; }).length;
         const half = g.items.filter((o) => { const l = loads.get(o.id); return l.has && !l.full && l.n; }).length;
-        return `<section class="group"><h2 class="group-h"><span class="gname">${esc(g.name)}</span><span class="gmeta">${esc([plural(g.items.length, 'orden', 'órdenes'), plural(cs.length, 'conduce', 'conduces'), cs.some((c) => isNum(c.total)) ? totalStr(cs, 'total') : '', full ? plural(full, 'completa', 'completas') : '', half ? `${half} a medias` : ''].filter(Boolean).map((x) => x.replace(/ /g, '\u00a0')).join(' · '))}</span></h2><div class="list">${items.map((o) => orderCardHTML(o, D, { hideSupplier: true, hint: hints.get(o.id) })).join('')}</div></section>`; }).join('');
+        return `<section class="group"><h2 class="group-h"><span class="gname">${esc(g.name)}</span><span class="gmeta">${esc([plural(g.items.length, 'orden', 'órdenes'), plural(cs.length, 'conduce', 'conduces'), cs.some((c) => isNum(c.total)) ? totalStr(cs, 'total') : '', full ? plural(full, 'completa', 'completas') : '', half ? `${half} a medias` : ''].filter(Boolean).map((x) => x.replace(/ /g, '\u00a0')).join(' · '))}</span></h2><div class="list">${items.map((o) => orderCardHTML(o, D, { hideSupplier: true, hint: hints.get(o.id) })).join('')}</div></section>`; }).join(''), !!q, 'o')).join('');
     return;
   }
   // Sin factura: por proveedor (la más vieja primero), con el botón para pedirle las facturas.
   if (S.orderFilter === 'sinfactura') {
-    el.innerHTML = note + missingBySupplier(list, D).map((g) => { const e = round2(g.items.reduce((t, o) => t + (orderEst(o) || 0), 0)); const items = [...g.items].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-      return `<section class="group"><h2 class="group-h"><span class="gname">${esc(g.name)}</span><span class="gmeta">${esc([plural(g.items.length, 'orden', 'órdenes'), e ? money(e) : ''].filter(Boolean).join(' · '))}</span></h2><div class="list">${items.map((o) => orderCardHTML(o, D, { hideSupplier: true, hint: hints.get(o.id) })).join('')}</div>${canEdit() ? `<div><button type="button" class="btn sm" data-act="ask-inv" data-k="${esc(g.key)}">Pedirle ${g.items.length === 1 ? 'la factura' : 'las facturas'}</button></div>` : ''}</section>`; }).join('');
+    el.innerHTML = note + byMonth(list).map(({ ym, items: mo }) => monthSectionHTML(ym, D, plural(mo.length, 'orden', 'órdenes'), !monthShown(ym, D, !!q, 'o') ? '' : missingBySupplier(mo, D).map((g) => { const e = round2(g.items.reduce((t, o) => t + (orderEst(o) || 0), 0)); const items = [...g.items].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+      return `<section class="group"><h2 class="group-h"><span class="gname">${esc(g.name)}</span><span class="gmeta">${esc([plural(g.items.length, 'orden', 'órdenes'), e ? money(e) : ''].filter(Boolean).join(' · '))}</span></h2><div class="list">${items.map((o) => orderCardHTML(o, D, { hideSupplier: true, hint: hints.get(o.id) })).join('')}</div>${canEdit() ? `<div><button type="button" class="btn sm" data-act="ask-inv" data-k="${esc(g.key)}">Pedirle ${g.items.length === 1 ? 'la factura' : 'las facturas'}</button></div>` : ''}</section>`; }).join(''), !!q, 'o')).join('');
     return;
   }
-  if (S.orderProject !== 'all') { el.innerHTML = note + (wide() ? orderTableHTML(list, D, hints) : `<div class="list">${list.map((o) => orderCardHTML(o, D, { hideProject: true, hint: hints.get(o.id) })).join('')}</div>`); return; }
-  // Divididas por proyecto, en el mismo orden que en Facturas; dentro de cada uno, la más nueva primero.
-  const groups = D.projects.map((p) => ({ name: p.name, color: p.color, items: list.filter((o) => o.projectId === p.id) })).filter((g) => g.items.length);
-  const none = list.filter((o) => !o.project);
-  if (none.length) groups.push({ name: 'Sin proyecto', color: null, items: none });
-  el.innerHTML = note + groups.map((g) => {
-    const toSign = g.items.filter((o) => o.status === 'borrador' || o.status === 'enviada').length;
-    return `<section class="group"><h2 class="group-h">${g.color ? `<i class="dot" style="--c:${g.color}"></i>` : '<i class="dot ring"></i>'}<span class="gname">${esc(g.name)}</span><span class="gmeta">${esc([plural(g.items.length, 'orden', 'órdenes'), toSign && S.orderFilter !== 'porfirmar' ? `${toSign} por firmar` : ''].filter(Boolean).join(' · '))}</span></h2>${wide() ? orderTableHTML(g.items, D, hints) : `<div class="list">${g.items.map((o) => orderCardHTML(o, D, { hideProject: true, hint: hints.get(o.id) })).join('')}</div>`}</section>`;
-  }).join('');
+  // Divididas por mes (la más nueva arriba) y, dentro de cada mes, por proyecto, en el mismo orden que en Facturas.
+  const projBody = (mo) => {
+    if (S.orderProject !== 'all') return wide() ? orderTableHTML(mo, D, hints) : `<div class="list">${mo.map((o) => orderCardHTML(o, D, { hideProject: true, hint: hints.get(o.id) })).join('')}</div>`;
+    const groups = D.projects.map((p) => ({ name: p.name, color: p.color, items: mo.filter((o) => o.projectId === p.id) })).filter((g) => g.items.length);
+    const none = mo.filter((o) => !o.project);
+    if (none.length) groups.push({ name: 'Sin proyecto', color: null, items: none });
+    return groups.map((g) => {
+      const toSign = g.items.filter((o) => (o.status === 'borrador' || o.status === 'enviada') && !o.entrega).length;
+      return `<section class="group"><h2 class="group-h">${g.color ? `<i class="dot" style="--c:${g.color}"></i>` : '<i class="dot ring"></i>'}<span class="gname">${esc(g.name)}</span><span class="gmeta">${esc([plural(g.items.length, 'orden', 'órdenes'), toSign && S.orderFilter !== 'porfirmar' ? `${toSign} por firmar` : ''].filter(Boolean).join(' · '))}</span></h2>${wide() ? orderTableHTML(g.items, D, hints) : `<div class="list">${g.items.map((o) => orderCardHTML(o, D, { hideProject: true, hint: hints.get(o.id) })).join('')}</div>`}</section>`;
+    }).join('');
+  };
+  el.innerHTML = note + byMonth(list).map(({ ym, items: mo }) => monthSectionHTML(ym, D, plural(mo.length, 'orden', 'órdenes'), monthShown(ym, D, !!q, 'o') ? projBody(mo) : '', !!q, 'o')).join('');
+}
+
+/* ---------- la entrega del mes ---------- */
+// Cada mes se entregan las órdenes de compra con las facturas de ese mes. Al entregarlo, el mes queda cerrado: lo que no pasó
+// (órdenes sin factura, facturas sin orden, órdenes sin firmar) se queda así y ya no sale como pendiente. Pagar sigue aparte.
+const entLine = (o) => [orderNo(o), o.supplier, o.project ? o.project.name : ''].filter(Boolean).join(' · ');
+const entInvLine = (i) => [i.number ? RD.normNcf(i.number) : 'Sin NCF', i.supplier, money(i.amount, i.currency)].filter(Boolean).join(' · ');
+function entListHTML(title, list, line) {
+  if (!list.length) return '';
+  return `<div class="ent-left"><b>${esc(title)}</b><ul>${list.slice(0, 8).map((x) => `<li>${esc(line(x))}</li>`).join('')}${list.length > 8 ? `<li>y ${list.length - 8} más</li>` : ''}</ul></div>`;
+}
+function openEntrega(ym) {
+  const D = derive();
+  if (!/^\d{4}-\d{2}$/.test(ym || '')) return;
+  const name = monthName(ym), nameL = name.toLowerCase(), edit = canEdit();
+  const ent = D.entByMonth.get(ym);
+  if (ent) {
+    const invs = D.invoices.filter((i) => i.entrega === ent), ords = D.orders.filter((o) => o.entrega === ent);
+    const left = ent.left || {}, byId = (ids, arr) => (ids || []).map((id) => arr.find((x) => x.id === id)).filter(Boolean).sort((a, b) => (Number(a.number) || 0) - (Number(b.number) || 0) || invDay(a).localeCompare(invDay(b)));
+    const lf = [entListHTML('Órdenes que se entregaron sin factura', byId(left.sinFactura, D.orders), entLine), entListHTML('Facturas que se entregaron sin orden de compra', byId(left.sinOrden, D.invoices), entInvLine), entListHTML('Órdenes que se entregaron sin firmar', byId(left.porFirmar, D.orders), entLine)].join('');
+    openSheet(`${sheetHead('Entrega de ' + esc(nameL))}<div class="sheet-b">
+      <div class="msg ok">${ICON.check}<span>Se entregó el ${esc(fmtDate(ent.date))}${ent.to ? ' a ' + esc(ent.to) : ''}: ${esc(plural(ords.length, 'orden de compra', 'órdenes de compra'))} y ${esc(plural(invs.length, 'factura', 'facturas'))}.${ent.by ? ' Lo marcó ' + esc(ent.by) + '.' : ''}</span></div>
+      ${lf ? `<p class="hint">Esto se entregó así y ya no sale como pendiente:</p>${lf}` : '<p class="hint">Se entregó completo: todas las órdenes con su factura y todas las facturas con su orden.</p>'}
+      <p class="hint">Lo que llegue después con fecha de ${esc(nameL)} va con el próximo mes que se entregue.</p>
+      ${edit ? `<div><button type="button" class="btn danger sm" data-act="ent-undo">Deshacer la entrega</button></div><div id="ent-undo-box" hidden><div class="confirm"><p>¿Deshacer la entrega de ${esc(nameL)}? El mes vuelve a quedar por entregar y lo que le faltaba vuelve a salir como pendiente.</p><div class="actions"><button type="button" class="btn danger solid" data-act="ent-undo-yes" data-m="${ym}">Deshacer la entrega</button><button type="button" class="btn" data-act="ent-undo-no">Cancelar</button></div></div></div>` : ''}
+    </div>`, { type: 'ent', id: ym });
+    return;
+  }
+  if (!edit) return;
+  const invs = D.invoices.filter((i) => i.mes === ym && !i.entrega && !i.notInvoice);
+  const ords = D.orders.filter((o) => o.mes === ym && !o.entrega && o.status !== 'anulada');
+  const byNo = (a, b) => (Number(a.number) || 0) - (Number(b.number) || 0), byDay = (a, b) => invDay(a).localeCompare(invDay(b));
+  const sinFac = ords.filter((o) => !orderHasInv(o, D)).sort(byNo), sinOrd = invs.filter((i) => needsOrder(i, D)).sort(byDay), porFirmar = ords.filter((o) => o.status === 'borrador' || o.status === 'enviada').sort(byNo);
+  const before = monthsToDeliver(D).filter((x) => x.ym < ym);
+  const beforeTxt = before.length === 1 ? monthName(before[0].ym).toLowerCase() : before.length ? `de ${monthName(before[before.length - 1].ym).toLowerCase()} a ${monthName(before[0].ym).toLowerCase()}` : '';
+  const lastTo = (D.entregas.find((e) => e.to) || {}).to || '';
+  const lf = [entListHTML(plural(sinFac.length, 'orden sin factura', 'órdenes sin factura'), sinFac, entLine), entListHTML(plural(sinOrd.length, 'factura sin orden de compra', 'facturas sin orden de compra'), sinOrd, entInvLine), entListHTML(plural(porFirmar.length, 'orden sin firmar', 'órdenes sin firmar'), porFirmar, entLine)].join('');
+  openSheet(`<form id="ent-form" data-m="${ym}" autocomplete="off">${sheetHead('Entregar ' + esc(nameL))}<div class="sheet-b">
+    <p class="hint">Cada mes se entregan las órdenes de compra con sus facturas. Al entregar ${esc(nameL)}, el mes queda cerrado: lo que no pasó se queda así y ya no sale como pendiente. Pagar las facturas sigue aparte.</p>
+    <div class="ent-sum"><b>Se entregan ${esc(plural(ords.length, 'orden de compra', 'órdenes de compra'))} y ${esc(plural(invs.length, 'factura', 'facturas'))}</b>${invs.length ? `<span class="mono">${esc(totalStr(invs))}</span>` : ''}</div>
+    ${lf ? `<div class="msg warn">${ICON.alert}<span>Esto se entrega así y ya no va a salir como pendiente. Si algo de esto ya llegó, enlázalo antes de entregar.</span></div>${lf}` : '<div class="msg ok">' + ICON.check + '<span>No falta nada: todas las órdenes tienen su factura y todas las facturas, su orden.</span></div>'}
+    ${before.length ? `<label class="check-row ent-before"><input type="checkbox" id="ent-before" checked><span>Marcar también como entregado${before.length === 1 ? '' : 's'} ${esc(beforeTxt)}<small>${before.length === 1 ? 'Ese mes sigue sin marcar. Si ya se entregó, se cierra también.' : `Esos ${before.length} meses siguen sin marcar. Si ya se entregaron, se cierran también.`}</small></span></label>` : ''}
+    <div class="fields">
+      <div class="field"><label for="ent-date">Fecha de la entrega</label><input id="ent-date" type="date" value="${todayISO()}"></div>
+      <div class="field"><label for="ent-to">Se entregó a (opcional)</label><input id="ent-to" maxlength="60" list="dl-ent-to" placeholder="Ej. Contabilidad" value="${esc(lastTo)}"></div>
+    </div>
+  </div><div class="sheet-f"><button type="submit" class="btn primary block" id="ent-save">Entregar ${esc(nameL)}</button></div></form><datalist id="dl-ent-to">${uniqList(D.entregas.map((e) => e.to)).map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>`, { type: 'ent', id: ym });
+}
+async function saveEntrega(f) {
+  const ym = f.dataset.m, D = derive();
+  if (D.entByMonth.has(ym)) { closeSheet(); return; }
+  const btn = $('#ent-save');
+  if (btn) btn.disabled = true;
+  const dv = $('#ent-date').value, date = ymd(dv) ? dv : todayISO(), to = $('#ent-to').value.trim().slice(0, 60);
+  const months = [ym, ...($('#ent-before') && $('#ent-before').checked ? monthsToDeliver(D).filter((x) => x.ym < ym).map((x) => x.ym) : [])];
+  const made = [];
+  const ok = await write(async () => {
+    for (const m of months) {
+      const invs = D.invoices.filter((i) => i.mes === m && !i.entrega), ords = D.orders.filter((o) => o.mes === m && !o.entrega);
+      const live = ords.filter((o) => o.status !== 'anulada');
+      const left = { sinFactura: live.filter((o) => !orderHasInv(o, D)).map((o) => o.id), sinOrden: invs.filter((i) => needsOrder(i, D)).map((i) => i.id), porFirmar: live.filter((o) => o.status === 'borrador' || o.status === 'enviada').map((o) => o.id) };
+      const ref = db.collection('entregas').doc();
+      await ref.set({ month: m, date, to, invoiceIds: invs.map((i) => i.id), orderIds: ords.map((o) => o.id), left, at: new Date().toISOString(), by: whoAmI() });
+      made.push(ref.id);
+    }
+  });
+  if (!ok) { if (btn) btn.disabled = false; return; }
+  closeSheet();
+  toastAct(months.length === 1 ? `${monthName(ym)} entregado: lo que le faltaba ya no sale como pendiente` : `Entregados ${months.length} meses: lo que les faltaba ya no sale como pendiente`, 'Deshacer', () => write(async () => { for (const id of made) await db.doc('entregas/' + id).delete(); }, 'Entrega deshecha'));
+  renderAll();
+}
+async function undoEntrega(ym) {
+  const e = derive().entByMonth.get(ym);
+  if (!e) return;
+  if (await write(() => db.doc('entregas/' + e.id).delete(), `Se deshizo la entrega de ${monthName(ym).toLowerCase()}: vuelve a estar por entregar`)) closeSheet();
 }
 
 /* ---------- traslados de materiales entre obras ---------- */
@@ -2833,6 +2958,7 @@ function openInvoice(id, keepScroll) {
   if (i.projectHint && !i.project && edit) msgs.push(`<div class="msg hint"><span>La factura dice que es del proyecto <b>${esc(i.projectHint)}</b>, que no está en tu lista.</span><button type="button" class="link" data-act="hint-create" data-id="${esc(i.id)}">Crear “${esc(i.projectHint)}” y asignarla</button></div>`);
   if (edit && !i.number && !i.fiscal && !i.pay && i.ai !== 'pending' && !(i.conduces || []).length) msgs.push(`<div class="msg"><span>¿Este archivo no es una factura sino un conduce (la nota de entrega del material) o la otra página de una factura? <button type="button" class="link" data-act="inv-to-cond" data-id="${esc(i.id)}">Es un conduce</button> <button type="button" class="link" data-act="inv-to-page" data-id="${esc(i.id)}">Es otra página</button> <button type="button" class="link" data-act="inv-to-cr" data-id="${esc(i.id)}">Es una hoja de devolución</button></span></div>`);
   for (const c of D.credits.filter((x) => x.invoiceId === i.id)) msgs.push(`<div class="msg"><span>De esta factura se devolvió mercancía: <b>${esc(money(c.amount, c.currency))}</b> quedaron a favor (${esc(crLabel(c))}${c.balance > 0.005 ? `; disponible ${esc(money(c.balance, c.currency))}` : '; ya se usó'}). <button type="button" class="link" data-act="cr-open" data-id="${esc(c.id)}">Ver</button></span></div>`);
+  if (i.entrega) info.push(`<div class="msg ok">${ICON.check}<span>Se entregó con ${esc(monthName(i.mes).toLowerCase())} el ${esc(fmtDate(i.entrega.date))}${i.entrega.to ? ' a ' + esc(i.entrega.to) : ''}.${!i.order && !i.noOrder ? ' Se entregó sin orden de compra: ya no sale como pendiente.' : ''}</span></div>`);
   if (i.xmlId && i.fileType !== 'application/xml') info.push(`<div class="msg">${ICON.check}<span>También tiene su XML de factura electrónica. <button type="button" class="link" data-act="xml-view" data-id="${esc(i.id)}">Ver XML</button></span></div>`);
   const where = i.pay
     ? `<span class="pill ${i.status}">${INV_LABEL[i.status]}</span><span>En <button type="button" class="link" data-act="open-pay" data-id="${esc(i.pay.id)}">${esc(i.pay.name || 'Pago')}</button></span>`
@@ -6227,7 +6353,8 @@ function openOrder(id, keepScroll, copyFrom) {
   const dl = (idn, arr) => `<datalist id="${idn}">${arr.map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>`;
   const signed = o && o.signedFileId;
   const signedThumb = signed ? o.signedThumbId || (String(o.signedFileType).startsWith('image/') ? o.signedFileId : null) : null;
-  const statusText = !o ? '' : o.status === 'autorizada' ? 'Firmada y sellada' + (o.signedAt ? ' el ' + fmtDate(o.signedAt) : '') + '.' : o.status === 'enviada' ? 'Falta adjuntar la copia firmada y sellada.' : o.status === 'anulada' ? 'Esta orden está anulada.' : 'Todavía no has sacado el PDF.';
+  const statusText = !o ? '' : o.status === 'autorizada' ? 'Firmada y sellada' + (o.signedAt ? ' el ' + fmtDate(o.signedAt) : '') + '.' : o.status === 'enviada' ? 'Falta adjuntar la copia firmada y sellada.' : o.status === 'anulada' ? 'Esta orden está anulada.' : o.entrega ? 'Se entregó sin firmar.' : 'Todavía no has sacado el PDF.';
+  const entText = o && o.entrega ? ` Se entregó con ${monthName(o.mes).toLowerCase()} el ${fmtDate(o.entrega.date)}${o.entrega.to ? ' a ' + o.entrega.to : ''}${orderHasInv(o, D) ? '' : ', sin factura: ya no sale como pendiente'}.` : '';
   const fill = edit && ai.hasKey() ? `<details class="edit" id="o-fill"${!o && !src ? ' open' : ''}><summary>Llenar desde el mensaje del pedido</summary><div class="fields"><div class="field full"><label for="o-msg">Pega aquí el mensaje (por ejemplo, de WhatsApp)</label><textarea id="o-msg" rows="4" maxlength="4000" placeholder="Ej.: Necesito para mañana en Caperuza 2: 10 fundas de cemento, 20 varillas de 3/8 y 2 galones de pintura blanca"></textarea></div><div class="actions full"><button type="button" class="btn primary" data-act="order-paste">Pegar y llenar</button><button type="button" class="btn" data-act="order-fill">Llenar con el mensaje</button><button type="button" class="btn" data-act="order-fill-photo">Usar una foto de la lista</button></div><p class="usage full" id="o-fill-status"></p></div></details>` : '';
   const signedBox = o ? `<div class="card"><h2>Orden firmada y sellada</h2>${signed ? `<button type="button" class="preview" data-act="order-view-signed" data-id="${esc(o.id)}">${signedThumb ? `<img src="${esc(assetUrl(signedThumb))}" alt="">` : '<span class="ph">PDF</span>'}<span class="preview-tag">Ver</span></button>` : `<p class="hint">Cuando la firmen y la sellen, tómale una foto y adjúntala aquí${S.settings.orderQr !== false ? ', o agrégala con <b>+</b> desde Facturas: la app reconoce el código QR de la orden y la adjunta sola' : ''}. Esa copia es la que va con la factura en el PDF del pago.</p>`}<div class="actions">${signed ? `<button type="button" class="btn" data-act="order-share-signed" data-id="${esc(o.id)}">${ICON.share} Compartir la firmada</button>` : ''}${edit ? `<button type="button" class="btn" data-act="order-signed">${ICON.plus} ${signed ? 'Cambiar la copia firmada' : 'Adjuntar la orden firmada'}</button>` : ''}</div></div>` : '';
   const repeat = o && canEdit() ? `<div><button type="button" class="btn sm" data-act="order-repeat" data-id="${esc(o.id)}">Repetir esta orden</button></div>` : '';
@@ -6239,7 +6366,7 @@ function openOrder(id, keepScroll, copyFrom) {
   openSheet(`<form id="order-form" data-id="${o ? esc(o.id) : ''}" autocomplete="off">${sheetHead(o ? esc(orderNo(o)) : 'Nueva orden de compra')}
     <div class="sheet-b">
       ${copyNote}
-      ${o ? `<div class="status-line"><span class="pill o-${o.status}">${ORDER_LABEL[o.status]}</span><span>${esc(statusText)}</span></div>` : ''}
+      ${o ? `<div class="status-line"><span class="pill o-${o.status}">${ORDER_LABEL[o.status]}</span><span>${esc(statusText + entText)}</span></div>` : ''}
       ${fill}
       <div class="fields">
         <div class="field"><label for="o-no">No. de orden</label><input id="o-no" class="mono" value="${esc(orderNo(data))}" disabled></div>
@@ -6274,7 +6401,7 @@ function orderInvBoxHTML(o, D, edit) {
   if (!invs.length && !linkBtn) return '';
   const qi = orderQtyIssues(o, D);
   const qmsg = qi.length ? `<div class="msg warn">${ICON.alert}<span>${qi.map((x) => `Los conduces traen <b>${esc(fmtQty(x.delivered))}${x.unit ? ' ' + esc(x.unit) : ''}</b> de ${esc(x.desc)} y la orden pidió ${esc(fmtQty(x.ordered))}.`).join(' ')}</span></div>` : '';
-  const mt = o.status !== 'anulada' ? orderMatchHTML(o, D, edit, invs.length) : '';
+  const mt = o.status !== 'anulada' && !o.entrega ? orderMatchHTML(o, D, edit, invs.length) : '';
   return `<div class="card" id="o-invs"><h2>Facturas de esta orden</h2>${qmsg}${invs.length ? `<div class="list">${rows}</div>` : '<p class="hint">Todavía no tiene facturas. Si la factura llegó por separado, enlázala aquí.</p>'}${mt}${linkBtn}</div>`;
 }
 // ¿En qué factura vino? Las facturas del proveedor que traen lo que pidió la orden (el mismo material y, si lo dice, la
@@ -6319,7 +6446,7 @@ function orderHintsFor(list, D) {
   }
   if (!idx.size) return out;
   for (const o of list) {
-    if (o.status === 'anulada' || (D.invByOrder.get(o.id) || []).length) continue;
+    if (o.status === 'anulada' || o.entrega || (D.invByOrder.get(o.id) || []).length) continue;
     const want = (o.items || []).filter((x) => x && itemKeys(x).w.length);
     if (!want.length) continue;
     const c = (idx.get(supKey(o.supplier)) || []).filter((i) => sameObraOf(o, i) && want.every((w) => i.items.some((x) => sameItem(w, x))));
@@ -7764,6 +7891,11 @@ function onClick(e) {
     case 'pay-pdf': makePdf(S.paymentId); break;
     case 'pay-xlsx': exportPaymentExcel(S.paymentId); break;
     case 'list-xlsx': exportListExcel(); break;
+    case 'ent-open': openEntrega(t.dataset.m); break;
+    case 'month-toggle': { const m = t.dataset.m; if (S.monthOpen.has(m)) S.monthOpen.delete(m); else S.monthOpen.add(m); renderAll(); break; }
+    case 'ent-undo': { const bx = $('#ent-undo-box'); if (bx) { bx.hidden = false; bx.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } break; }
+    case 'ent-undo-no': { const bx = $('#ent-undo-box'); if (bx) bx.hidden = true; break; }
+    case 'ent-undo-yes': undoEntrega(t.dataset.m); break;
     case 'items-auto-on': setItemsAuto(true); toast('Listo: los artículos se van a leer solos, de una en una, mientras la app esté abierta.'); break;
     case 'items-auto-off': setItemsAuto(false); toast('En pausa. Para seguir, toca «Leerlos solos».'); break;
     case 'items-done-ok': lsSet(LS_ITEMS_OK, '1'); renderAll(); break;
@@ -8121,6 +8253,7 @@ function onSubmit(e) {
   else if (f.id === 'w-add') addWorker();
   else if (f.id === 'sup-form') saveSupplier(f);
   else if (f.id === 'cr-form') saveCredit(f);
+  else if (f.id === 'ent-form') saveEntrega(f);
   else if (f.id === 'att-rules-form') saveAttRules();
   else if (f.id === 'cond-form') saveConduce(f);
   else if (f.id === 'order-form') saveOrder(false);
@@ -8245,8 +8378,8 @@ function subscribe() {
   db.doc('settings/digitacion').onSnapshot((snap) => { S.digi = (snap.exists && snap.data()) || {}; scheduleRender(); }, (err) => console.warn(err));
   db.doc('settings/conduces').onSnapshot((snap) => { S.condCfg = (snap.exists && snap.data()) || {}; scheduleRender(); }, (err) => console.warn(err));
   db.doc('settings/informe').onSnapshot((snap) => { S.inf = (snap.exists && snap.data()) || {}; scheduleRender(); }, (err) => console.warn(err));
-  const done = () => { if (S.got.projects && S.got.invoices && S.got.payments && S.got.orders && S.got.conduces && S.got.workers && S.got.asistencia && S.got.suppliers && S.got.envios && S.got.papelera && S.got.traslados && S.got.creditos && S.dbState === 'loading') { S.dbState = 'ready'; setTimeout(retryOffline, 1500); setTimeout(() => { fixCreditSigns().catch((e) => console.warn(e)); fixAttRules().catch((e) => console.warn(e)); fixPayNumbers().catch((e) => console.warn(e)); scheduleLink(); purgeTrash(false).catch((e) => console.warn(e)); measureStorage(); }, 2500); } };
-  for (const name of ['projects', 'invoices', 'payments', 'orders', 'conduces', 'workers', 'asistencia', 'suppliers', 'envios', 'papelera', 'traslados', 'creditos']) {
+  const done = () => { if (S.got.projects && S.got.invoices && S.got.payments && S.got.orders && S.got.conduces && S.got.workers && S.got.asistencia && S.got.suppliers && S.got.envios && S.got.papelera && S.got.traslados && S.got.creditos && S.got.entregas && S.dbState === 'loading') { S.dbState = 'ready'; setTimeout(retryOffline, 1500); setTimeout(() => { fixCreditSigns().catch((e) => console.warn(e)); fixAttRules().catch((e) => console.warn(e)); fixPayNumbers().catch((e) => console.warn(e)); scheduleLink(); purgeTrash(false).catch((e) => console.warn(e)); measureStorage(); }, 2500); } };
+  for (const name of ['projects', 'invoices', 'payments', 'orders', 'conduces', 'workers', 'asistencia', 'suppliers', 'envios', 'papelera', 'traslados', 'creditos', 'entregas']) {
     db.collection(name).onSnapshot((snap) => {
       S[name] = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
       S.got[name] = true;
