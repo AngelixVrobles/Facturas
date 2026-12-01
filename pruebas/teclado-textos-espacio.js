@@ -131,7 +131,7 @@ const BIG = () => {
     const p = RT.db.collection('projects').doc(); await p.set({ name: 'Caperuza 2', createdAt: '2026-09-01T10:00:00.000Z' });
     const base = { projectId: p.id, concept: '', ref: '', buyerRnc: '104595114', qrUrl: '', fiscal: '', notInvoice: false, noOrder: true, fileId: null, fileType: 'image/jpeg', thumbId: null, pages: 1, xmlId: null, ai: 'off', currency: 'DOP', itbis: 0 };
     for (let n = 0; n < 160; n++) {
-      const d = new Date(Date.UTC(2026, 10, 6) - n * 864e5 / 4).toISOString();
+      const d = new Date(Date.UTC(2026, 10, 20) - n * 864e5 / 24).toISOString(); // todas en noviembre: cada mes va aparte
       await RT.db.collection('invoices').doc().set({ ...base, supplier: 'Ferretería Ochoa ' + (n % 7), rnc: '1309' + String(10000 + n), number: 'B01' + String(10000000 + n).padStart(8, '0'), date: d.slice(0, 10), amount: 1000 + n, fileName: 'f' + n + '.jpg', createdAt: d });
     }
   });

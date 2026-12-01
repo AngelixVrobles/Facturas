@@ -91,6 +91,7 @@ const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); retur
   await settle(page);
   const card = async (id) => (await page.textContent(`#f-list [data-act="open-inv"][data-id="${id}"]`)).replace(/\s+/g, ' ');
   check(/Vencida hace 6 días/.test(await card(ids.venc)) && /Vence en 3 días/.test(await card(ids.pronto)) && !/Vence/.test(await card(ids.lejos)), 'tarjetas: «Vencida hace 6 días», «Vence en 3 días» y la otra sin aviso');
+  if (await page.$('#todo [data-act="todo-all"]')) { await page.click('#todo [data-act="todo-all"]'); await settle(page, 250); }
   const todo = (await page.textContent('#todo')).replace(/\s+/g, ' ');
   check(/1 factura vencida · RD\$3,000\.00/.test(todo) && /1 factura vence esta semana · RD\$2,000\.00/.test(todo), 'Para hacer: 1 vencida (RD$3,000) y 1 vence esta semana (RD$2,000)');
   await page.click('#todo [data-act="focus"][data-f="vencidas"]');

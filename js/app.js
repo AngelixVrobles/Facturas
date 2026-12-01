@@ -1384,8 +1384,6 @@ function renderTodo(D) {
   const row = (n, text, btn, cls = '') => `<div class="todo-row ${cls}"><span class="n">${n}</span><span class="grow">${text}</span>${btn}</div>`;
   const b = (act, label, extra = '', cls = '') => `<button type="button" class="btn sm${cls}" data-act="${act}"${extra}>${label}</button>`;
   const rows = [];
-  { const cur = todayISO().slice(0, 7), pend = monthsToDeliver(D).filter((x) => x.ym < cur);
-    if (pend.length) { const last = pend[0]; rows.push(row(pend.length === 1 ? '!' : pend.length, pend.length === 1 ? `<b>${esc(monthName(last.ym))}</b> sin entregar: ${esc(monthCountText(last))}` : `${pend.length} meses sin entregar (de ${esc(monthName(pend[pend.length - 1].ym).toLowerCase())} a ${esc(monthName(last.ym).toLowerCase())})`, b('ent-open', 'Entregar', ` data-m="${last.ym}"`), 'warn')); } }
   if (unread.length) rows.push(ai.hasKey() ? row(unread.length, plural(unread.length, 'factura sin leer', 'facturas sin leer'), b('read-all', 'Leer todas'))
     : row(unread.length, `${plural(unread.length, 'factura', 'facturas')} sin datos. Con la clave de API se llenan solas.`, b('settings', 'Ajustes')));
   if (review.length) rows.push(row(review.length, plural(review.length, 'factura con algo que revisar', 'facturas con algo que revisar'), b('focus', 'Ver', ' data-f="revisar"'), 'warn'));
@@ -1407,6 +1405,9 @@ function renderTodo(D) {
   const overdue = live.filter((i) => FOCUS.vencidas(i)), soon = live.filter((i) => FOCUS.porvencer(i));
   if (overdue.length) rows.push(row(overdue.length, `${plural(overdue.length, 'factura vencida', 'facturas vencidas')} · <b class="mono">${esc(totalStr(overdue))}</b>`, b('focus', 'Ver', ' data-f="vencidas"'), 'warn'));
   if (soon.length) rows.push(row(soon.length, `${plural(soon.length, 'factura vence', 'facturas vencen')} esta semana · <b class="mono">${esc(totalStr(soon))}</b>`, b('focus', 'Ver', ' data-f="porvencer"')));
+  // Los meses que ya pasaron y no se han entregado (después de los avisos de pago).
+  { const cur = todayISO().slice(0, 7), pend = monthsToDeliver(D).filter((x) => x.ym < cur);
+    if (pend.length) { const last = pend[0]; rows.push(row(pend.length === 1 ? '!' : pend.length, pend.length === 1 ? `<b>${esc(monthName(last.ym))}</b> sin entregar: ${esc(monthCountText(last))}` : `${pend.length} meses sin entregar (de ${esc(monthName(pend[pend.length - 1].ym).toLowerCase())} a ${esc(monthName(last.ym).toLowerCase())})`, b('ent-open', 'Entregar', ` data-m="${last.ym}"`), 'warn')); } }
   if (toSign.length) rows.push(row(toSign.length, plural(toSign.length, 'orden por firmar', 'órdenes por firmar'), b('go-orders', 'Ver', ' data-f="porfirmar"')));
   const crLive = D.credits.filter((c) => c.balance > 0.005);
   if (crLive.length) rows.push(row(crLive.length, `${crLive.length === 1 ? 'devolución con saldo a favor' : 'devoluciones con saldo a favor'}: <b class="mono">${esc(crBalStr(crLive))}</b>. Se descuenta en el próximo pago a ${crLive.length === 1 ? 'ese proveedor' : 'esos proveedores'}`, b('tab', 'Ver', ' data-tab="pagos"'), 'ok'));
