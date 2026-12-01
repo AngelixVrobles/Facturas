@@ -1385,7 +1385,7 @@ function renderTodo(D) {
   const b = (act, label, extra = '', cls = '') => `<button type="button" class="btn sm${cls}" data-act="${act}"${extra}>${label}</button>`;
   const rows = [];
   { const cur = todayISO().slice(0, 7), pend = monthsToDeliver(D).filter((x) => x.ym < cur);
-    if (pend.length) { const last = pend[0]; rows.push(row(pend.length === 1 ? '!' : pend.length, pend.length === 1 ? `<b>${esc(monthName(last.ym))}</b> sin entregar: ${esc(monthCountText(last))}` : `${pend.length} meses sin entregar (de ${esc(monthName(pend[pend.length - 1].ym).toLowerCase())} a ${esc(monthName(last.ym).toLowerCase())})`, b('ent-open', 'Entregar', ` data-m="${last.ym}"`), 'now')); } }
+    if (pend.length) { const last = pend[0]; rows.push(row(pend.length === 1 ? '!' : pend.length, pend.length === 1 ? `<b>${esc(monthName(last.ym))}</b> sin entregar: ${esc(monthCountText(last))}` : `${pend.length} meses sin entregar (de ${esc(monthName(pend[pend.length - 1].ym).toLowerCase())} a ${esc(monthName(last.ym).toLowerCase())})`, b('ent-open', 'Entregar', ` data-m="${last.ym}"`), 'warn')); } }
   if (unread.length) rows.push(ai.hasKey() ? row(unread.length, plural(unread.length, 'factura sin leer', 'facturas sin leer'), b('read-all', 'Leer todas'))
     : row(unread.length, `${plural(unread.length, 'factura', 'facturas')} sin datos. Con la clave de API se llenan solas.`, b('settings', 'Ajustes')));
   if (review.length) rows.push(row(review.length, plural(review.length, 'factura con algo que revisar', 'facturas con algo que revisar'), b('focus', 'Ver', ' data-f="revisar"'), 'warn'));
