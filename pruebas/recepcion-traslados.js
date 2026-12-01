@@ -113,7 +113,7 @@ const tr = async (page) => (await docs(page, 'traslados'))[0];
   await page.click(`[data-act="tr-open"][data-id="${id}"]`);
   await page.waitForSelector('#tr-recv');
   const pdf1 = pdfText(await download(page, '[data-act="tr-pdf"]', 'despues.pdf'));
-  check(/Llegada: \d+ nov/.test(pdf1) && /Salida: \d+ nov/.test(pdf1) && /Maestro Luis/.test(pdf1), 'la hoja trae la hora de salida (de la foto), la de llegada y quién lo recibió');
+  check(/Llegada: \d+ [a-záéíóú]{3}/.test(pdf1) && /Salida: \d+ [a-záéíóú]{3}/.test(pdf1) && /Maestro Luis/.test(pdf1), 'la hoja trae la hora de salida (de la foto), la de llegada y quién lo recibió');
 
   // 5) Aclarar la diferencia.
   await page.click(`[data-act="tr-open"][data-id="${id}"]`);
