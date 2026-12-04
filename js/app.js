@@ -10,7 +10,7 @@ const LIB = {
   qrgen: 'js/qr.js',
 };
 const PDF_CREATOR = 'Facturas de Proyectos';
-const APP_VERSION = '1.40.1';
+const APP_VERSION = '1.40.2';
 const SVG = (d) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
   lock: SVG('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>'),
@@ -1245,12 +1245,15 @@ function condTableHTML(items, D, invById) {
   }).join('');
   return `<table class="tbl cond-tbl"><colgroup><col class="w-cmain"><col class="w-date"><col><col class="w-trips"><col class="w-proj"><col class="w-ord"><col class="w-ncf"><col class="w-amt"></colgroup><thead><tr>${thHTML('cond', 'number', 'Conduce')}${thHTML('cond', 'date', 'Fecha')}${thHTML('cond', 'material', 'Material')}${thHTML('cond', '', 'Viajes', 'r')}${thHTML('cond', '', 'Proyecto')}${thHTML('cond', '', 'Orden')}${thHTML('cond', 'factura', 'Factura')}${thHTML('cond', 'total', 'Total', 'r')}</tr></thead><tbody>${rows}</tbody></table>`;
 }
-function orderTableHTML(items, D, hints) {
+function orderTableHTML(items, D, hints, opts = {}) {
   const val = (o, k) => (k === 'est' ? orderEst(o) || -Infinity : k === 'date' ? (o.date || '') + '|' + (o.createdAt || '') : k === 'supplier' ? norm(o.supplier || '') : k === 'by' ? norm(o.requestedBy || '') : k === 'status' ? ORDER_LABEL[o.status] || '' : orderNo(o));
-  const rows = sortRows('ord', items, val).map((o) => {
+  const rowOf = (o) => {
     const invs = D.invByOrder.get(o.id) || [], est = orderEst(o);
     return `<tr data-act="open-order" data-id="${esc(o.id)}"><td class="c-main"><button type="button" class="row-btn mono" data-act="open-order" data-id="${esc(o.id)}">${esc(orderNo(o))}</button></td><td>${esc(fmtDate(o.date) || '—')}${orderMadeShort(o) ? `<small class="o-time">${esc(orderMadeShort(o))}</small>` : ''}</td><td>${esc(o.supplier || '—')}</td><td>${esc(o.requestedBy || '—')}</td><td><span class="pill o-${o.status}">${ORDER_LABEL[o.status]}</span></td><td class="r mono">${(o.items || []).length}</td><td class="r mono">${est ? esc(money(est)) : '—'}</td><td>${invs.length ? esc(plural(invs.length, 'factura', 'facturas')) : o.status !== 'anulada' && isTransportOrder(o) ? (() => { const l = orderLoad(o, D), k = orderConds0(o, D).length; return `${trPillsHTML(l, k).replace('<span class="pill pendiente">Falta la factura</span>', '')}<small class="${!l.has || (l.full && !l.over) ? '' : 'o-half'}">${esc(l.has ? (l.full && !l.over ? `${l.count} · falta la factura` : l.line) : k ? plural(k, 'conduce', 'conduces') : 'esperando material')}</small>`; })() : orderConds0(o, D).length ? `<span class="pill cond">${esc(plural(orderConds0(o, D).length, 'conduce', 'conduces'))}</span><small class="o-half">falta la factura</small>` : hints && hints.get(o.id) ? `<small class="o-maybe">${esc(orderHintText(hints.get(o.id)))}</small>` : '—'}</td></tr>`;
-  }).join('');
+  };
+  const rows = opts.groups
+    ? opts.groups.map((g) => `<tr class="req-row"><td colspan="8">${g.k ? '<span class="req-lbl">Solicitante</span> ' : ''}<b class="req-name">${esc(g.name)}</b> <span class="req-n">${esc(plural(g.items.length, 'orden', 'órdenes'))}</span></td></tr>` + sortRows('ord', g.items, val).map(rowOf).join('')).join('')
+    : sortRows('ord', items, val).map(rowOf).join('');
   return `<table class="tbl ord-tbl"><colgroup><col class="w-ord"><col class="w-date"><col><col class="w-by"><col class="w-st"><col class="w-trips"><col class="w-amt"><col class="w-ncf"></colgroup><thead><tr>${thHTML('ord', 'number', 'Orden')}${thHTML('ord', 'date', 'Fecha')}${thHTML('ord', 'supplier', 'Proveedor')}${thHTML('ord', 'by', 'Solicitante')}${thHTML('ord', 'status', 'Estado')}${thHTML('ord', '', 'Artículos', 'r')}${thHTML('ord', 'est', 'Estimado', 'r')}${thHTML('ord', '', 'Facturas')}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
@@ -1890,7 +1893,7 @@ function orderCardHTML(o, D, opts = {}) {
   const mm = orderMade(o);
   const meta = [opts.hideProject ? '' : o.project ? o.project.name : 'Sin proyecto', [fmtDate(o.date), mm && mm.same ? mm.time : ''].filter(Boolean).join(', '), mm && !mm.same ? `hecha el ${fmtDate(mm.day)}, ${mm.time}` : '', orderEst(o) ? 'estimado ' + money(orderEst(o)) : '', ...state].filter(Boolean).join(' · ');
   const pills = tr ? trPillsHTML(load, cs.length) : cs.length && !invs.length && o.status !== 'anulada' ? '<span class="pill cond">Con conduce</span>' : '';
-  return `<button type="button" class="ord" data-act="open-order" data-id="${esc(o.id)}"><span class="ord-top"><b class="mono">${esc(orderNo(o))}</b><span class="pill o-${o.status}">${ORDER_LABEL[o.status]}</span>${pills}</span><span class="ord-sup">${esc(opts.hideSupplier ? what || 'Sin detalle' : o.supplier || 'Sin proveedor')}</span>${!opts.hideSupplier && what ? `<span class="ord-what">${esc(what)}</span>` : ''}${o.requestedBy ? `<span class="ord-by">Solicitante: <b>${esc(o.requestedBy)}</b></span>` : ''}${opts.hint ? `<span class="ord-hint">${esc(orderHintText(opts.hint))}</span>` : ''}<span class="ord-meta">${esc(meta)}</span></button>`;
+  return `<button type="button" class="ord" data-act="open-order" data-id="${esc(o.id)}"><span class="ord-top"><b class="mono">${esc(orderNo(o))}</b><span class="pill o-${o.status}">${ORDER_LABEL[o.status]}</span>${pills}</span><span class="ord-sup">${esc(opts.hideSupplier ? what || 'Sin detalle' : o.supplier || 'Sin proveedor')}</span>${!opts.hideSupplier && what ? `<span class="ord-what">${esc(what)}</span>` : ''}${o.requestedBy && !opts.hideBy ? `<span class="ord-by">Solicitante: <b>${esc(o.requestedBy)}</b></span>` : ''}${opts.hint ? `<span class="ord-hint">${esc(orderHintText(opts.hint))}</span>` : ''}<span class="ord-meta">${esc(meta)}</span></button>`;
 }
 function renderOrdenes(D) {
   const el = $('#o-list');
@@ -1963,14 +1966,33 @@ function renderOrdenes(D) {
     return;
   }
   // Divididas por mes (la más nueva arriba) y, dentro de cada mes, por proyecto, en el mismo orden que en Facturas.
+  // Dentro de cada proyecto, por quién pidió los materiales («Ing. Pérez» e «ing. perez» juntos; las que no dicen quién,
+  // al final). Con el filtro de solicitante puesto no hace falta: ya son todas de esa persona.
+  const reqNames = new Map();
+  {
+    const cnt = new Map();
+    for (const o of D.orders) { const k = norm(o.requestedBy); if (!k) continue; const nm = String(o.requestedBy).trim(); const m = cnt.get(k) || new Map(); m.set(nm, (m.get(nm) || 0) + 1); cnt.set(k, m); }
+    for (const [k, m] of cnt) reqNames.set(k, [...m.entries()].sort((a, b) => b[1] - a[1] || niceName(b[0]) - niceName(a[0]))[0][0]);
+  }
+  const byReq = (arr) => {
+    const g = new Map();
+    for (const o of arr) { const k = norm(o.requestedBy); if (!g.has(k)) g.set(k, []); g.get(k).push(o); }
+    return [...g.entries()].map(([k, items]) => ({ k, name: k ? reqNames.get(k) || k : 'Sin solicitante', items })).sort((a, b) => (a.k ? 0 : 1) - (b.k ? 0 : 1) || a.name.localeCompare(b.name, 'es'));
+  };
+  const reqBody = (arr) => {
+    if (S.orderReq) return wide() ? orderTableHTML(arr, D, hints) : `<div class="list">${arr.map((o) => orderCardHTML(o, D, { hideProject: true, hint: hints.get(o.id) })).join('')}</div>`;
+    const gs = byReq(arr);
+    if (wide()) return orderTableHTML(arr, D, hints, { groups: gs });
+    return gs.map((r) => `<div class="req-group"><h3 class="req-h">${r.k ? '<span class="req-lbl">Solicitante</span> ' : ''}<b class="req-name">${esc(r.name)}</b> <span class="req-n">${esc(plural(r.items.length, 'orden', 'órdenes'))}</span></h3><div class="list">${r.items.map((o) => orderCardHTML(o, D, { hideProject: true, hideBy: true, hint: hints.get(o.id) })).join('')}</div></div>`).join('');
+  };
   const projBody = (mo) => {
-    if (S.orderProject !== 'all') return wide() ? orderTableHTML(mo, D, hints) : `<div class="list">${mo.map((o) => orderCardHTML(o, D, { hideProject: true, hint: hints.get(o.id) })).join('')}</div>`;
+    if (S.orderProject !== 'all') return reqBody(mo);
     const groups = D.projects.map((p) => ({ name: p.name, color: p.color, items: mo.filter((o) => o.projectId === p.id) })).filter((g) => g.items.length);
     const none = mo.filter((o) => !o.project);
     if (none.length) groups.push({ name: 'Sin proyecto', color: null, items: none });
     return groups.map((g) => {
       const toSign = g.items.filter((o) => (o.status === 'borrador' || o.status === 'enviada') && !o.entrega).length;
-      return `<section class="group"><h2 class="group-h">${g.color ? `<i class="dot" style="--c:${g.color}"></i>` : '<i class="dot ring"></i>'}<span class="gname">${esc(g.name)}</span><span class="gmeta">${esc([plural(g.items.length, 'orden', 'órdenes'), toSign && S.orderFilter !== 'porfirmar' ? `${toSign} por firmar` : ''].filter(Boolean).join(' · '))}</span></h2>${wide() ? orderTableHTML(g.items, D, hints) : `<div class="list">${g.items.map((o) => orderCardHTML(o, D, { hideProject: true, hint: hints.get(o.id) })).join('')}</div>`}</section>`;
+      return `<section class="group"><h2 class="group-h">${g.color ? `<i class="dot" style="--c:${g.color}"></i>` : '<i class="dot ring"></i>'}<span class="gname">${esc(g.name)}</span><span class="gmeta">${esc([plural(g.items.length, 'orden', 'órdenes'), toSign && S.orderFilter !== 'porfirmar' ? `${toSign} por firmar` : ''].filter(Boolean).join(' · '))}</span></h2>${reqBody(g.items)}</section>`;
     }).join('');
   };
   el.innerHTML = note + byMonth(list).map(({ ym, items: mo }) => monthSectionHTML(ym, D, plural(mo.length, 'orden', 'órdenes'), monthShown(ym, D, !!q, 'o') ? projBody(mo) : '', !!q, 'o')).join('');

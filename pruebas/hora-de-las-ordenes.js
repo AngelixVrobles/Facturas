@@ -76,7 +76,7 @@ const tab = (page, t) => page.evaluate((x) => document.querySelector(`.tabs [dat
   const card = (id) => txt(page, `#o-list .ord[data-id="${id}"]`);
   const c1 = await card(I.o1), c2 = await card(I.o2), c3 = await card(I.o3);
   console.log('     tarjetas:', c1, '|', c2, '|', c3);
-  check(/Ing\. Pérez16 nov de 2026, 10:35 a\. m\. · /.test(c1), 'la tarjeta de la orden dice su fecha y la hora en que se hizo (16 nov de 2026, 10:35 a. m.)');
+  check(/Cemento gris16 nov de 2026, 10:35 a\. m\. · /.test(c1), 'la tarjeta de la orden dice su fecha y la hora en que se hizo (16 nov de 2026, 10:35 a. m.)');
   check(/14 nov de 2026 · hecha el 18 nov de 2026, 1:05 p\. m\. · /.test(c2), 'si se hizo otro día que el de su fecha, dice también ese día');
   check(/20 nov de 2026/.test(c3) && !/[ap]\. m\.|hecha/.test(c3), 'la orden que no tiene la hora guardada sale solo con su fecha');
   await page.screenshot({ path: path.join(OUT, 'tarjetas.png') });
@@ -100,7 +100,7 @@ const tab = (page, t) => page.evaluate((x) => document.querySelector(`.tabs [dat
   await settle(page, 600);
   const tbl = await txt(page, '#o-list .ord-tbl');
   check(/16 nov de 2026\s*10:35 a\. m\./.test(tbl) && /14 nov de 2026\s*hecha el 18 nov de 2026, 1:05 p\. m\./.test(tbl), 'en la tabla de la computadora, la hora sale debajo de la fecha');
-  const rowIds = () => page.evaluate(() => [...document.querySelectorAll('#o-list .ord-tbl tbody tr')].map((tr) => tr.dataset.id));
+  const rowIds = () => page.evaluate(() => [...document.querySelectorAll('#o-list .ord-tbl tbody tr[data-id]')].map((tr) => tr.dataset.id));
   await page.click('#o-list .ord-tbl [data-act="sort"][data-k="date"]');
   await settle(page);
   const ids = await rowIds();
