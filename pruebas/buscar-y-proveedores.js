@@ -221,7 +221,12 @@ const XML = `<?xml version="1.0" encoding="UTF-8"?>
   // 5) Órdenes: el solicitante y el filtro por solicitante.
   await tab(page, 'ordenes');
   await page.waitForSelector('#o-req');
-  check(/OC-0001.*Solicitante: Ing\. Pérez/.test(await txt(page, '#o-list')), 'la tarjeta de la orden dice quién la pidió');
+  const reqOf = await page.evaluate(() => { const m = {}; for (const g of document.querySelectorAll('#o-list .req-group')) for (const b of g.querySelectorAll('[data-act="open-order"]')) m[b.dataset.id] = g.querySelector('.req-name').textContent.trim(); return m; });
+  const reqHeads = await page.evaluate(() => [...document.querySelectorAll('#o-list .req-h')].map((h) => h.textContent.replace(/\s+/g, ' ').trim()));
+  console.log('     por solicitante:', reqHeads.join(' | '));
+  check(reqOf[I.o1] === 'Ing. Pérez' && reqOf[I.o2] === 'Ing. Pérez' && reqOf[I.o3] === 'María Gómez' && reqOf[I.o4] === 'Sin solicitante', 'dentro del proyecto, las órdenes van divididas por quién las pidió («Ing. Pérez» e «ing. perez» juntos; las sin solicitante aparte)');
+  check(reqHeads.some((h) => /^Solicitante Ing\. Pérez \d+ órdenes?$/.test(h)) && reqHeads[reqHeads.length - 1].startsWith('Sin solicitante') && !/Solicitante: /.test(await txt(page, '#o-list')), 'cada grupo dice «Solicitante …» y cuántas; las tarjetas ya no lo repiten');
+  await page.screenshot({ path: path.join(OUT, 'por-solicitante.png') });
   const opts = await page.evaluate(() => [...document.querySelectorAll('#o-req option')].map((o) => o.textContent));
   console.log('     solicitantes:', opts.join(' | '));
   check(opts.join('|') === 'Todos|Ing. Pérez (2)|María Gómez (1)|Sin solicitante (1)', 'el filtro junta «Ing. Pérez» e «ing. perez» y cuenta las órdenes de cada uno');
@@ -230,6 +235,7 @@ const XML = `<?xml version="1.0" encoding="UTF-8"?>
   await settle(page);
   let oi = await ordIds();
   check(oi.length === 2 && oi.includes(I.o1) && oi.includes(I.o2) && Number(await page.textContent('#o-seg [data-f="todas"] .n')) === 2, 'con «Ing. Pérez» quedan solo sus 2 órdenes (y los conteos son de él)');
+  check(!(await page.$('#o-list .req-group')), 'con el filtro puesto no se subdivide (ya son todas de él)');
   await page.screenshot({ path: path.join(OUT, 'solicitante.png') });
   await page.selectOption('#o-req', { label: 'Sin solicitante (1)' });
   await settle(page);
@@ -242,6 +248,8 @@ const XML = `<?xml version="1.0" encoding="UTF-8"?>
   await settle(page, 600);
   const th = await page.evaluate(() => [...document.querySelectorAll('#o-list .ord-tbl thead th')].map((x) => x.textContent.trim()).join('|'));
   check(/Proveedor\|Solicitante\|Estado/.test(th) && /Ing\. Pérez/.test(await txt(page, '#o-list .ord-tbl')), 'en la computadora la tabla de órdenes tiene la columna «Solicitante»');
+  const reqRows = await page.evaluate(() => [...document.querySelectorAll('#o-list .ord-tbl tr.req-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
+  check(reqRows.some((r) => /^Solicitante Ing\. Pérez \d+ órdenes?$/.test(r)) && reqRows.some((r) => /^Solicitante María Gómez 1 orden$/.test(r)) && reqRows.some((r) => /^Sin solicitante 1 orden$/.test(r)), 'y en la tabla cada solicitante lleva su renglón de título');
   check(/Puede estar en la factura NCF B0100004533/.test(await txt(page, '#o-list .ord-tbl')), 'y en la columna «Facturas», en cuál puede estar');
   await page.screenshot({ path: path.join(OUT, 'ordenes-tabla.png') });
   await page.setViewportSize({ width: 390, height: 844 });
