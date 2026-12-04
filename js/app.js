@@ -10,7 +10,7 @@ const LIB = {
   qrgen: 'js/qr.js',
 };
 const PDF_CREATOR = 'Facturas de Proyectos';
-const APP_VERSION = '1.40.0';
+const APP_VERSION = '1.40.1';
 const SVG = (d) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
   lock: SVG('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>'),
@@ -116,6 +116,17 @@ const df = new Intl.DateTimeFormat('es-DO', { day: 'numeric', month: 'short', ye
 function ymd(s) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); if (!m) return null; const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null; }
 function fmtDate(s) { const d = ymd(s); return d ? df.format(d).replace(/\./g, '') : ''; }
 function fmtDmy(s) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; }
+// La hora en que se hizo la orden (la del aparato): «10:35 a. m.». Si se hizo otro día que el de su fecha, también ese día.
+const timeFmt = new Intl.DateTimeFormat('es-DO', { hour: 'numeric', minute: '2-digit' });
+const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function orderMade(o) {
+  const t = Date.parse((o && o.createdAt) || '');
+  if (!Number.isFinite(t)) return null;
+  const d = new Date(t), day = localDay(d);
+  return { day, time: timeFmt.format(d), same: day === o.date, one: d.getHours() % 12 === 1 };
+}
+const orderMadeShort = (o) => { const m = orderMade(o); return !m ? '' : m.same ? m.time : `hecha el ${fmtDate(m.day)}, ${m.time}`; };
+const orderMadeLong = (o) => { const m = orderMade(o); return m ? `Se hizo el ${fmtDate(m.day)} ${m.one ? 'a la' : 'a las'} ${m.time}${m.time.endsWith('.') ? '' : '.'}` : ''; };
 function todayISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
 function normCur(c) {
@@ -1235,10 +1246,10 @@ function condTableHTML(items, D, invById) {
   return `<table class="tbl cond-tbl"><colgroup><col class="w-cmain"><col class="w-date"><col><col class="w-trips"><col class="w-proj"><col class="w-ord"><col class="w-ncf"><col class="w-amt"></colgroup><thead><tr>${thHTML('cond', 'number', 'Conduce')}${thHTML('cond', 'date', 'Fecha')}${thHTML('cond', 'material', 'Material')}${thHTML('cond', '', 'Viajes', 'r')}${thHTML('cond', '', 'Proyecto')}${thHTML('cond', '', 'Orden')}${thHTML('cond', 'factura', 'Factura')}${thHTML('cond', 'total', 'Total', 'r')}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 function orderTableHTML(items, D, hints) {
-  const val = (o, k) => (k === 'est' ? orderEst(o) || -Infinity : k === 'date' ? o.date || '' : k === 'supplier' ? norm(o.supplier || '') : k === 'by' ? norm(o.requestedBy || '') : k === 'status' ? ORDER_LABEL[o.status] || '' : orderNo(o));
+  const val = (o, k) => (k === 'est' ? orderEst(o) || -Infinity : k === 'date' ? (o.date || '') + '|' + (o.createdAt || '') : k === 'supplier' ? norm(o.supplier || '') : k === 'by' ? norm(o.requestedBy || '') : k === 'status' ? ORDER_LABEL[o.status] || '' : orderNo(o));
   const rows = sortRows('ord', items, val).map((o) => {
     const invs = D.invByOrder.get(o.id) || [], est = orderEst(o);
-    return `<tr data-act="open-order" data-id="${esc(o.id)}"><td class="c-main"><button type="button" class="row-btn mono" data-act="open-order" data-id="${esc(o.id)}">${esc(orderNo(o))}</button></td><td>${esc(fmtDate(o.date) || '—')}</td><td>${esc(o.supplier || '—')}</td><td>${esc(o.requestedBy || '—')}</td><td><span class="pill o-${o.status}">${ORDER_LABEL[o.status]}</span></td><td class="r mono">${(o.items || []).length}</td><td class="r mono">${est ? esc(money(est)) : '—'}</td><td>${invs.length ? esc(plural(invs.length, 'factura', 'facturas')) : o.status !== 'anulada' && isTransportOrder(o) ? (() => { const l = orderLoad(o, D), k = orderConds0(o, D).length; return `${trPillsHTML(l, k).replace('<span class="pill pendiente">Falta la factura</span>', '')}<small class="${!l.has || (l.full && !l.over) ? '' : 'o-half'}">${esc(l.has ? (l.full && !l.over ? `${l.count} · falta la factura` : l.line) : k ? plural(k, 'conduce', 'conduces') : 'esperando material')}</small>`; })() : orderConds0(o, D).length ? `<span class="pill cond">${esc(plural(orderConds0(o, D).length, 'conduce', 'conduces'))}</span><small class="o-half">falta la factura</small>` : hints && hints.get(o.id) ? `<small class="o-maybe">${esc(orderHintText(hints.get(o.id)))}</small>` : '—'}</td></tr>`;
+    return `<tr data-act="open-order" data-id="${esc(o.id)}"><td class="c-main"><button type="button" class="row-btn mono" data-act="open-order" data-id="${esc(o.id)}">${esc(orderNo(o))}</button></td><td>${esc(fmtDate(o.date) || '—')}${orderMadeShort(o) ? `<small class="o-time">${esc(orderMadeShort(o))}</small>` : ''}</td><td>${esc(o.supplier || '—')}</td><td>${esc(o.requestedBy || '—')}</td><td><span class="pill o-${o.status}">${ORDER_LABEL[o.status]}</span></td><td class="r mono">${(o.items || []).length}</td><td class="r mono">${est ? esc(money(est)) : '—'}</td><td>${invs.length ? esc(plural(invs.length, 'factura', 'facturas')) : o.status !== 'anulada' && isTransportOrder(o) ? (() => { const l = orderLoad(o, D), k = orderConds0(o, D).length; return `${trPillsHTML(l, k).replace('<span class="pill pendiente">Falta la factura</span>', '')}<small class="${!l.has || (l.full && !l.over) ? '' : 'o-half'}">${esc(l.has ? (l.full && !l.over ? `${l.count} · falta la factura` : l.line) : k ? plural(k, 'conduce', 'conduces') : 'esperando material')}</small>`; })() : orderConds0(o, D).length ? `<span class="pill cond">${esc(plural(orderConds0(o, D).length, 'conduce', 'conduces'))}</span><small class="o-half">falta la factura</small>` : hints && hints.get(o.id) ? `<small class="o-maybe">${esc(orderHintText(hints.get(o.id)))}</small>` : '—'}</td></tr>`;
   }).join('');
   return `<table class="tbl ord-tbl"><colgroup><col class="w-ord"><col class="w-date"><col><col class="w-by"><col class="w-st"><col class="w-trips"><col class="w-amt"><col class="w-ncf"></colgroup><thead><tr>${thHTML('ord', 'number', 'Orden')}${thHTML('ord', 'date', 'Fecha')}${thHTML('ord', 'supplier', 'Proveedor')}${thHTML('ord', 'by', 'Solicitante')}${thHTML('ord', 'status', 'Estado')}${thHTML('ord', '', 'Artículos', 'r')}${thHTML('ord', 'est', 'Estimado', 'r')}${thHTML('ord', '', 'Facturas')}</tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -1876,7 +1887,8 @@ function orderCardHTML(o, D, opts = {}) {
     : o.status === 'anulada' ? []
     : tr ? [load.has ? load.line : cs.length ? plural(cs.length, 'conduce', 'conduces') : 'esperando material', money0, load.has && load.full && !load.over ? 'falta la factura (llega con el pago)' : 'la factura llega con el pago']
     : [['sin factura', agoText(o.date)].filter(Boolean).join(', '), cs.length ? plural(cs.length, 'conduce', 'conduces') : ''];
-  const meta = [opts.hideProject ? '' : o.project ? o.project.name : 'Sin proyecto', fmtDate(o.date), orderEst(o) ? 'estimado ' + money(orderEst(o)) : '', ...state].filter(Boolean).join(' · ');
+  const mm = orderMade(o);
+  const meta = [opts.hideProject ? '' : o.project ? o.project.name : 'Sin proyecto', [fmtDate(o.date), mm && mm.same ? mm.time : ''].filter(Boolean).join(', '), mm && !mm.same ? `hecha el ${fmtDate(mm.day)}, ${mm.time}` : '', orderEst(o) ? 'estimado ' + money(orderEst(o)) : '', ...state].filter(Boolean).join(' · ');
   const pills = tr ? trPillsHTML(load, cs.length) : cs.length && !invs.length && o.status !== 'anulada' ? '<span class="pill cond">Con conduce</span>' : '';
   return `<button type="button" class="ord" data-act="open-order" data-id="${esc(o.id)}"><span class="ord-top"><b class="mono">${esc(orderNo(o))}</b><span class="pill o-${o.status}">${ORDER_LABEL[o.status]}</span>${pills}</span><span class="ord-sup">${esc(opts.hideSupplier ? what || 'Sin detalle' : o.supplier || 'Sin proveedor')}</span>${!opts.hideSupplier && what ? `<span class="ord-what">${esc(what)}</span>` : ''}${o.requestedBy ? `<span class="ord-by">Solicitante: <b>${esc(o.requestedBy)}</b></span>` : ''}${opts.hint ? `<span class="ord-hint">${esc(orderHintText(opts.hint))}</span>` : ''}<span class="ord-meta">${esc(meta)}</span></button>`;
 }
@@ -6371,7 +6383,7 @@ function openOrder(id, keepScroll, copyFrom) {
       ${fill}
       <div class="fields">
         <div class="field"><label for="o-no">No. de orden</label><input id="o-no" class="mono" value="${esc(orderNo(data))}" disabled></div>
-        <div class="field"><label for="o-date">Fecha</label><input id="o-date" type="date" value="${esc(data.date || '')}" ${dis}></div>
+        <div class="field"><label for="o-date">Fecha</label><input id="o-date" type="date" value="${esc(data.date || '')}" ${dis}>${o && orderMadeLong(o) ? `<small class="help" id="o-made">${esc(orderMadeLong(o))}</small>` : ''}</div>
         <div class="field full"><label for="o-proj">Proyecto / obra</label><select id="o-proj" ${dis}><option value="">Elige la obra</option>${opts}</select></div>
         <div class="field"><label for="o-by">Solicitado por</label><input id="o-by" list="dl-people" maxlength="80" value="${esc(data.requestedBy || '')}" ${dis}></div>
         <div class="field"><label for="o-dept">Departamento</label><input id="o-dept" list="dl-depts" maxlength="60" value="${esc(data.department || '')}" ${dis}></div>
