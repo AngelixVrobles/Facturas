@@ -425,7 +425,7 @@ body.locked .toast { top: calc(14px + env(safe-area-inset-top, 0px)); bottom: au
 /* En el teléfono, con todo al día, el indicador de la nube es solo la nube (así el título tiene más espacio). */
 @media (max-width: 420px) { .sync-chip.ok { padding: 6px 8px; } .sync-chip.ok span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
 .top h1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
-.sheet:focus { outline: none; }
+.sheet:focus, .viewer:focus { outline: none; }
 /* Traslados de materiales entre obras */
 #t-acc:empty, #t-bar:empty { display: none; }
 .tr-acc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -1017,7 +1017,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { margin: 0 0 0 4px; paddi
 <input id="cond-input" class="file-input" type="file" accept="image/*,application/pdf" multiple tabindex="-1" aria-hidden="true">
 <input id="page-input" class="file-input" type="file" accept="image/*,application/pdf" multiple tabindex="-1" aria-hidden="true">
 <div id="sheet-root" class="sheet-root" hidden></div>
-<div id="viewer" class="viewer" hidden></div>
+<div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-labelledby="viewer-t" tabindex="-1" hidden></div>
 <div id="sel-bar" class="sel-bar" hidden></div>
 <div id="lock" class="lock" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

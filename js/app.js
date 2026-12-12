@@ -10,7 +10,7 @@ const LIB = {
   qrgen: 'js/qr.js',
 };
 const PDF_CREATOR = 'Facturas de Proyectos';
-const APP_VERSION = '1.40.2';
+const APP_VERSION = '1.40.3';
 const SVG = (d) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
   lock: SVG('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>'),
@@ -1048,10 +1048,12 @@ const isStandalone = () => !!(navigator.standalone || (window.matchMedia && matc
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 /* ---------- teclado (computadora) ---------- */
+// Un campo donde se escribe (en el teléfono, darle el foco abre el teclado).
+const isTextField = (t) => !!t && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|range|color)$/.test(t.type)));
 // «/» busca, «N» agrega, flechas para moverse por la tabla, «Esc» cierra.
 function onKeys(e) {
   if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-  const t = e.target, typing = t && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|range|color)$/.test(t.type)));
+  const t = e.target, typing = isTextField(t);
   if (!$('#lock').hidden) return;
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && t && t.classList && t.classList.contains('row-btn')) {
     const all = $$('.view:not([hidden]) .tbl .row-btn').filter((x) => x.offsetParent !== null);
@@ -2815,21 +2817,33 @@ function openSheet(html, data) {
   root.hidden = false;
   S.sheet = data;
   lockBody();
-  // En la computadora, el teclado sigue dentro del panel (al abrirlo, y si se redibuja mientras se usa).
-  if (wide() && (fresh || inside)) { const sh = root.querySelector('.sheet'); if (sh) sh.focus({ preventScroll: true }); }
+  const sh = root.querySelector('.sheet'), h = sh.querySelector('.sheet-h h2');
+  // El lector de pantalla dice cuál hoja se abrió («Factura, diálogo»).
+  if (h) { h.id = 'sheet-t'; sh.setAttribute('aria-labelledby', 'sheet-t'); }
+  // El teclado y el lector de pantalla entran a la hoja, en el teléfono y en la computadora (al abrirla, y si se redibuja mientras se usa).
+  if (fresh || inside) sh.focus({ preventScroll: true });
 }
 let lastFocus = null;
-// Al cerrar el panel, el foco vuelve a lo que lo abrió (o a su igual, si la lista se redibujó mientras tanto).
-function restoreFocus() {
-  let el = lastFocus;
-  lastFocus = null;
-  if (!el || !wide()) return;
+// Al cerrar la hoja, el foco vuelve a lo que la abrió.
+function restoreFocus() { const el = lastFocus; lastFocus = null; focusBack(el); }
+// Devuelve el foco a lo que abrió una hoja o el visor (o a su igual, si la lista se redibujó mientras tanto).
+// En el teléfono no vuelve a un campo donde se escribe, porque abriría el teclado. Dice si lo devolvió.
+function focusBack(el) {
+  if (!el) return false;
   // En las tablas, la fila y su botón llevan lo mismo: se busca el que puede recibir el foco.
   if (!el.isConnected && el.dataset && el.dataset.act) { const q = `[data-act="${CSS.escape(el.dataset.act)}"]${el.dataset.id ? `[data-id="${CSS.escape(el.dataset.id)}"]` : ''}`; el = $('button' + q) || $('a' + q) || $(q); }
-  if (el && el.isConnected) { try { el.focus({ preventScroll: true }); } catch (e) { /* nada */ } }
+  if (!el || !el.isConnected || (!wide() && isTextField(el))) return false;
+  try { el.focus({ preventScroll: true }); } catch (e) { return false; }
+  return document.activeElement === el;
 }
 function closeSheet() { wcamStop(); const root = $('#sheet-root'); const had = !!S.sheet; root.hidden = true; root.innerHTML = ''; S.sheet = null; S.ready = null; lockBody(); if (had) restoreFocus(); else lastFocus = null; if (S.updateReg) setTimeout(tryAutoUpdate, 300); }
-function lockBody() { document.body.classList.toggle('locked', !!S.sheet || !$('#viewer').hidden); }
+// Mientras hay una hoja o el visor abiertos, lo de atrás no se toca ni se recorre con Tab ni con el lector de pantalla.
+function lockBody() {
+  const sheet = !$('#sheet-root').hidden, viewer = !$('#viewer').hidden;
+  document.body.classList.toggle('locked', !!S.sheet || viewer);
+  for (const el of $$('body > .top, #main, #fab, body > .tabs, #sel-bar')) el.inert = sheet || viewer;
+  $('#sheet-root').inert = viewer;
+}
 const sheetHead = (title) => `<div class="sheet-h"><h2>${title}</h2><button type="button" class="icon-btn plain" data-act="sheet-close" aria-label="Cerrar">${ICON.close}</button></div>`;
 
 function invSig(i, D) { return JSON.stringify([(i.moreOrders || []).join(','), i.payMode, i.termsCheck, i.paidBy, i.payMethod, i.paidDate, i.orderId, i.orderAuto, i.noOrder, i.order && i.order.status, i.ncfExpiry, i.supplier, i.number, i.rnc, i.date, i.amount, i.itbis, i.currency, i.concept, i.ref, i.projectId, i.projectHint, i.ai, i.notInvoice, i.pay && i.pay.id, i.pay && i.pay.status, i.dup, i.fiscal, i.xmlId, i.fileId, i.origFileId, i.abonado, i.envio && [i.envio.id, i.envio.date, i.envio.number], i.pages, (i.extraPages || []).length, i.buyerRnc, Array.isArray(i.items) ? i.items.length : -1, i.condOverOk, i.condRefsOk, i.qtyOk, i.estOk, i.due, i.sup && [i.sup.id, i.sup.name, i.sup.creditDays, i.sup.bank, i.sup.account], orderEst(i.order), (i.conduceRefs || []).join(), (i.order && i.order.items || []).length, (i.conduces || []).map((c) => [c.id, c.number, c.date, c.total, c.material, c.qty, c.ai, c.auto, c.dup]), D ? D.conduces.filter((c) => !c.invoiceId).map((c) => c.id + c.ai).join() : '']); }
@@ -3499,9 +3513,8 @@ async function showFiles(title, files) {
   const v = $('#viewer');
   const token = Symbol('v');
   v._token = token;
-  v.innerHTML = `<div class="viewer-h"><span>${esc(title)}</span><button type="button" class="icon-btn" data-act="viewer-close" aria-label="Cerrar">${ICON.close}</button></div><div class="viewer-b" id="viewer-b">${files.map((f, n) => (f.fileType === 'application/pdf' ? `<div class="viewer-pdf" data-n="${n}"><p class="viewer-msg">Abriendo…</p></div>` : `<img src="${esc(assetUrl(f.fileId))}" alt="${esc(title)}">`)).join('')}</div>`;
-  v.hidden = false;
-  lockBody();
+  v.innerHTML = `<div class="viewer-h"><span id="viewer-t">${esc(title)}</span><button type="button" class="icon-btn" data-act="viewer-close" aria-label="Cerrar">${ICON.close}</button></div><div class="viewer-b" id="viewer-b">${files.map((f, n) => (f.fileType === 'application/pdf' ? `<div class="viewer-pdf" data-n="${n}"><p class="viewer-msg">Abriendo…</p></div>` : `<img src="${esc(assetUrl(f.fileId))}" alt="${esc(title)}">`)).join('')}</div>`;
+  viewerShow(v);
   const body = $('#viewer-b');
   const w = Math.min(1800, Math.max(600, (body.clientWidth || 800) * Math.min(2, window.devicePixelRatio || 1)));
   for (let n = 0; n < files.length; n++) {
@@ -3527,9 +3540,8 @@ async function showFile({ title, fileId, fileType }) {
   v._token = token;
   const showXml = fileType === 'application/xml';
   const pdf = fileType === 'application/pdf';
-  v.innerHTML = `<div class="viewer-h"><span>${esc(title)}</span><button type="button" class="icon-btn" data-act="viewer-close" aria-label="Cerrar">${ICON.close}</button></div><div class="viewer-b" id="viewer-b">${showXml || pdf ? '<p class="viewer-msg">Abriendo…</p>' : `<img src="${esc(assetUrl(fileId))}" alt="${esc(title)}">`}</div>`;
-  v.hidden = false;
-  lockBody();
+  v.innerHTML = `<div class="viewer-h"><span id="viewer-t">${esc(title)}</span><button type="button" class="icon-btn" data-act="viewer-close" aria-label="Cerrar">${ICON.close}</button></div><div class="viewer-b" id="viewer-b">${showXml || pdf ? '<p class="viewer-msg">Abriendo…</p>' : `<img src="${esc(assetUrl(fileId))}" alt="${esc(title)}">`}</div>`;
+  viewerShow(v);
   try {
     if (showXml) {
       const text = await (await getBlob(fileId)).text();
@@ -3557,7 +3569,21 @@ async function showFile({ title, fileId, fileType }) {
     if (v._token === token) $('#viewer-b').innerHTML = '<p class="viewer-msg">No se pudo abrir el archivo.</p>';
   }
 }
-function closeViewer() { const v = $('#viewer'); v._token = null; v.hidden = true; v.innerHTML = ''; lockBody(); }
+// El visor se abre como ventana: dice el nombre del archivo y recibe el foco; al cerrarlo, el foco vuelve a lo que lo abrió.
+let viewerBack = null;
+function viewerShow(v) {
+  if (v.hidden) viewerBack = document.activeElement;
+  v.hidden = false;
+  lockBody();
+  v.focus({ preventScroll: true });
+}
+function closeViewer() {
+  const v = $('#viewer'), was = !v.hidden, el = viewerBack;
+  v._token = null; v.hidden = true; v.innerHTML = ''; viewerBack = null;
+  lockBody();
+  // Si lo que lo abrió ya no está (la hoja se redibujó), el foco vuelve a la hoja de atrás.
+  if (was && !focusBack(el) && S.sheet) { const sh = $('#sheet-root .sheet'); if (sh) sh.focus({ preventScroll: true }); }
+}
 
 /* ---------- agregar y leer facturas ---------- */
 function pickFiles() { if (!canUpload()) return; $('#file-input').click(); }

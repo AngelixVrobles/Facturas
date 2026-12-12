@@ -7,7 +7,7 @@
 ![IndexedDB](https://img.shields.io/badge/IndexedDB-local--first-0A7EA4)
 ![Supabase](https://img.shields.io/badge/Supabase-opcional-3ECF8E?logo=supabase&logoColor=white)
 ![Claude API](https://img.shields.io/badge/Claude%20API-opcional-D97757?logo=anthropic&logoColor=white)
-![Pruebas](https://img.shields.io/badge/pruebas-26%20suites%20Playwright-2EAD33)
+![Pruebas](https://img.shields.io/badge/pruebas-35%20suites%20Playwright-2EAD33)
 ![Estado](https://img.shields.io/badge/estado-en%20producción-success)
 
 ![Facturas de Proyectos en la computadora y en el teléfono](docs/hero.jpg)
@@ -50,7 +50,7 @@ El detalle de cada función está en el **[manual de uso](docs/manual.md)**.
 
 ## Pruebas
 
-26 suites con Playwright que usan la app como lo haría una persona —agregar facturas, conduces, órdenes, pagos, el pase de lista— y revisan el resultado, incluido el contenido de los PDF y los Excel. Usan solo datos inventados y no necesitan internet ni claves.
+35 suites con Playwright que usan la app como lo haría una persona —agregar facturas, conduces, órdenes, pagos, el pase de lista— y revisan el resultado, incluido el contenido de los PDF y los Excel. Usan solo datos inventados y no necesitan internet ni claves.
 
 ```bash
 node pruebas/correr.js
