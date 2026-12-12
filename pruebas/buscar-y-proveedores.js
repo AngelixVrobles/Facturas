@@ -90,10 +90,12 @@ const XML = `<?xml version="1.0" encoding="UTF-8"?>
     const i7 = await add({ supplier: '', rnc: '', number: '', date: d.m1, amount: 300, ai: 'off', createdAt: '2026-11-27T11:00:00.000Z' });
     const i8 = await add({ supplier: '', rnc: '', number: '', date: d.m1, amount: 150, ai: 'off', createdAt: '2026-11-27T12:00:00.000Z' });
     const ord = async (x) => { const r = db.collection('orders').doc(); await r.set({ projectId: e.id, department: 'Obra', place: 'EMMA', neededDate: '', notes: '', createdAt: '2026-11-02T10:00:00.000Z', ...x }); return r.id; };
+    // Las cuatro órdenes del mismo día (antes que sus facturas): así caen en el mismo mes cualquier día que se corra la prueba.
+    // Con fechas distintas, del 5 al 12 de cada mes la primera quedaba en el mes anterior y el solicitante salía partido en dos.
     const o1 = await ord({ number: 1, date: d.m12, supplier: 'Ferretería Gama', requestedBy: 'Ing. Pérez', status: 'enviada', items: [{ qty: 20, unit: 'Unidad', desc: 'Varilla 3/8', price: null }, { qty: 10, unit: 'Funda', desc: 'Cemento gris', price: null }] });
-    const o2 = await ord({ number: 2, date: d.m6, supplier: 'Ferretería Gama', requestedBy: 'ing. perez', status: 'enviada', items: [{ qty: 5, unit: 'Libra', desc: 'Alambre dulce', price: null }] });
-    const o3 = await ord({ number: 3, date: d.m6, supplier: 'Ferretería Ochoa', requestedBy: 'María Gómez', status: 'borrador', items: [{ qty: 2, unit: 'Funda', desc: 'Cemento gris', price: null }] });
-    const o4 = await ord({ number: 4, date: d.m4, supplier: 'Ferretería Gama', requestedBy: '', status: 'enviada', items: [{ qty: 3, unit: 'Unidad', desc: 'Malla electrosoldada', price: null }] });
+    const o2 = await ord({ number: 2, date: d.m12, supplier: 'Ferretería Gama', requestedBy: 'ing. perez', status: 'enviada', items: [{ qty: 5, unit: 'Libra', desc: 'Alambre dulce', price: null }] });
+    const o3 = await ord({ number: 3, date: d.m12, supplier: 'Ferretería Ochoa', requestedBy: 'María Gómez', status: 'borrador', items: [{ qty: 2, unit: 'Funda', desc: 'Cemento gris', price: null }] });
+    const o4 = await ord({ number: 4, date: d.m12, supplier: 'Ferretería Gama', requestedBy: '', status: 'enviada', items: [{ qty: 3, unit: 'Unidad', desc: 'Malla electrosoldada', price: null }] });
     return { e: e.id, i1, i2, i3, i4, i5, i6, i7, i8, o1, o2, o3, o4 };
   }, { xml: XML, m1: dayIso(-1), m3: dayIso(-3), m4: dayIso(-4), m5: dayIso(-5), m6: dayIso(-6), m8: dayIso(-8), m10: dayIso(-10), m12: dayIso(-12) });
   await page.reload();
