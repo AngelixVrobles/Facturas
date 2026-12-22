@@ -49,8 +49,8 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const BASE = `http://127.0.0.1:${server.address().port}/facturas/`;
-  // Cámara y micrófono de prueba del navegador.
-  const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+  // Cámara y micrófono de prueba del navegador. Con el Chromium completo: en macOS el headless shell nunca entrega el micrófono.
+  const browser = await chromium.launch({ channel: 'chromium', args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, acceptDownloads: true, permissions: ['camera', 'microphone'] });
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error' && !/404|Failed to fetch|net::/.test(m.text())) problems.push('consola: ' + m.text()); });
