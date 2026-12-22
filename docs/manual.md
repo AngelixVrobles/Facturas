@@ -1,6 +1,6 @@
 # Manual de uso — Facturas de Proyectos
 
-[← Volver al inicio](../README.md) · [Abrir la app](https://angelixvrobles.github.io/Facturas/)
+[← Volver al inicio](../README.md)
 
 App web instalable (PWA) para llenar las órdenes de compra, recibir las facturas de los proyectos, ordenarlas por obra y presentar cada pago con un PDF y un Excel. Está hecha para República Dominicana: NCF y e-NCF, RNC, ITBIS y factura electrónica (e-CF).
 

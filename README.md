@@ -12,7 +12,7 @@
 
 ![Facturas de Proyectos en la computadora y en el teléfono](docs/hero.jpg)
 
-**App en vivo:** https://angelixvrobles.github.io/Facturas/ — en el iPhone, ábrela en Safari y usa *Compartir → Agregar a pantalla de inicio*. &nbsp;·&nbsp; **[Manual de uso →](docs/manual.md)**
+**[Manual de uso →](docs/manual.md)**
 
 ---
 
