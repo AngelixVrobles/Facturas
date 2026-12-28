@@ -1089,6 +1089,7 @@ async function measureStorage() {
 
 function renderAll() {
   const D = derive();
+  const row = document.activeElement && document.activeElement.classList.contains('row-btn') ? document.activeElement : null;
   scheduleItemsAuto();
   $$('.tabs [data-tab]').forEach((b) => { if (b.dataset.tab === S.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   { const m = $('.tabs .more-tab'); if (m) { if (['asistencia', 'nominas', 'proyectos', 'traslados'].includes(S.tab)) m.setAttribute('aria-current', 'page'); else m.removeAttribute('aria-current'); } }
@@ -1123,6 +1124,8 @@ function renderAll() {
   refreshCondSheet(D);
   refreshCreditSheet(D);
   refreshTrSheet();
+  // La tabla se volvió a dibujar (llegó algo de la nube, por ejemplo): el teclado sigue en la misma fila.
+  if (row && !row.isConnected) { const again = $$('.view:not([hidden]) .row-btn').find((x) => x.dataset.act === row.dataset.act && x.dataset.id === row.dataset.id); if (again) again.focus({ preventScroll: true }); }
 }
 
 function renderBanner(D) {

@@ -195,6 +195,12 @@ const BIG = () => {
   await a.waitForSelector('#sheet-root', { state: 'hidden' });
   ae = await active(a);
   check(ae.act === 'open-inv' && ae.did === order[1], 'Esc cierra el panel y el foco vuelve a la misma fila');
+  // Llega un dato de fondo (la nube, otro aparato) y la tabla se vuelve a dibujar.
+  await a.evaluate(() => { document.activeElement.dataset.antes = '1'; return RT.db.doc('settings/general').update({ prueba: 0 }); });
+  const redrawn = await a.waitForFunction(() => !document.querySelector('[data-antes]'), null, { timeout: 5000 }).then(() => true).catch(() => false);
+  ae = await active(a);
+  await a.keyboard.press('ArrowDown');
+  check(redrawn && ae.did === order[1] && (await active(a)).did === order[2], 'si la tabla se vuelve a dibujar, el teclado sigue en la misma fila y las flechas siguen desde ahí');
   await a.screenshot({ path: path.join(OUT, 'computadora.png') });
 
   // 6) En Conduces y Órdenes, «/» y «N» hacen lo de esa sección.
