@@ -147,7 +147,7 @@ print(json.dumps({'vence': [str(r[h.index('Vence')])[:10] for r in f[5:] if r[0]
 
   // 5) Presupuesto por obra: facturas más mano de obra del pase de lista.
   await page.evaluate(async (pid) => {
-    const w = RT.db.collection('workers').doc(); await w.set({ projectId: pid, name: 'Marcelo', role: 'Ayudante', pay: 1000, active: true, seq: 1, createdAt: '2026-11-01T08:00:00.000Z' });
+    const w = RT.db.collection('workers').doc(); await w.set({ projectId: pid, name: 'Marino', role: 'Ayudante', pay: 1000, active: true, seq: 1, createdAt: '2026-11-01T08:00:00.000Z' });
     const a = RT.db.collection('asistencia').doc(); await a.set({ projectId: pid, start: '2026-11-01', days: 14, entryLimit: '', exitFrom: '', workers: [w.id], marks: { [w.id]: { 1: { e: 'ok', p: 'ok', s: 'ok' } } }, surprise: {}, createdAt: '2026-11-01T08:00:00.000Z' });
   }, ids.p);
   await page.evaluate(() => document.querySelector('.tabs [data-tab="proyectos"]').click());

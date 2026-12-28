@@ -69,7 +69,7 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
     const e = db.collection('projects').doc(); await e.set({ name: 'EMMA', createdAt: '2026-09-02T10:00:00.000Z' });
     const w = {};
     let n = 0;
-    for (const name of ['Marcelo Peña', 'Maslem Joseph', 'Tipo Carlet']) { const r = db.collection('workers').doc(); await r.set({ projectId: e.id, name, role: 'Ayudante', pay: 1000, active: true, seq: ++n, createdAt: '2026-11-01T10:00:00.000Z' }); w[name.split(' ')[0]] = r.id; }
+    for (const name of ['Marino Peña', 'Matias Batista', 'Teofilo Camilo']) { const r = db.collection('workers').doc(); await r.set({ projectId: e.id, name, role: 'Ayudante', pay: 1000, active: true, seq: ++n, createdAt: '2026-11-01T10:00:00.000Z' }); w[name.split(' ')[0]] = r.id; }
     await db.collection('asistencia').doc().set({ projectId: e.id, start: x.start, days: 14, entryLimit: '7:30', exitFrom: '5:00', workers: Object.values(w), marks: {}, surprise: {}, createdAt: '2026-11-15T10:00:00.000Z' });
     return { e: e.id, w };
   }, { start: (() => { const d = new Date(); d.setHours(12); d.setDate(d.getDate() - d.getDay()); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })() });
@@ -80,19 +80,19 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
 
   // 1) En el pase de lista, cada obrero tiene su cara (o sus iniciales si todavía no tiene foto).
   const av = await page.$$eval('.att-row .w-av', (l) => l.map((b) => b.textContent.trim()));
-  check(av.join(',') === 'MP,MJ,TC', 'sin foto, cada obrero sale con sus iniciales al lado del nombre');
+  check(av.join(',') === 'MP,MB,TC', 'sin foto, cada obrero sale con sus iniciales al lado del nombre');
 
   // 2) La ficha: tomar la foto con la cámara de adelante.
-  await page.click(`.att-row [data-act="w-card"][data-id="${I.w.Marcelo}"]`);
+  await page.click(`.att-row [data-act="w-card"][data-id="${I.w.Marino}"]`);
   await page.waitForSelector('.wcard');
-  check(/Marcelo Peña/.test(await txt(page, '.sheet-h')) && /Ayudante · EMMA/.test(await txt(page, '.wcard')) && /Todavía no tiene video/.test(await txt(page, '.wcard')), 'la ficha dice quién es y que le falta el video');
+  check(/Marino Peña/.test(await txt(page, '.sheet-h')) && /Ayudante · EMMA/.test(await txt(page, '.wcard')) && /Todavía no tiene video/.test(await txt(page, '.wcard')), 'la ficha dice quién es y que le falta el video');
   await page.click('[data-act="w-photo"]');
   await page.waitForSelector('#cam-v');
   await page.waitForFunction(() => { const v = document.querySelector('#cam-v'); return v && v.videoWidth > 0; }, null, { timeout: 10000 });
   await page.screenshot({ path: path.join(OUT, 'camara.png') });
   check(await page.locator('.wcard [data-act="w-photo"]').isHidden() && await page.isVisible('[data-act="cam-shot"]'), 'con la cámara abierta solo hay un botón para tomar la foto');
   await page.click('[data-act="cam-shot"]');
-  let w = await waitUntil(async () => { const x = await wdoc(page, I.w.Marcelo); return x.photoId ? x : null; }, 8000);
+  let w = await waitUntil(async () => { const x = await wdoc(page, I.w.Marino); return x.photoId ? x : null; }, 8000);
   check(w && w.photoId && w.photoBy === 'A. Robles' && w.photoAt.slice(0, 10) === new Date(w.photoAt).toISOString().slice(0, 10), 'la foto se guarda con la fecha y quién la tomó');
   const ph = await page.evaluate(async (id) => { const b = await RT.assets.get(id); return { type: b.type, size: b.size }; }, w.photoId);
   check(ph.type === 'image/jpeg' && ph.size > 1000 && ph.size < 120000, `la foto es un JPG pequeño (${ph.size} bytes)`);
@@ -108,7 +108,7 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
   check(/Grabando/.test(await txt(page, '#cam-time')) && (await txt(page, '#cam-rec-btn')) === 'Parar', 'al grabar dice «Grabando» con los segundos y el botón cambia a «Parar»');
   await page.waitForTimeout(2300);
   await page.click('#cam-rec-btn');
-  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Marcelo); return x.videoId ? x : null; }, 8000);
+  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Marino); return x.videoId ? x : null; }, 8000);
   check(w && w.videoId && w.videoSecs >= 2 && w.videoSecs <= 4 && /^video\//.test(w.videoType) && w.videoBy === 'A. Robles', `el video se guarda con su duración (${w && w.videoSecs} s), el tipo y quién lo grabó`);
   check(w && w.videoBytes > 1000 && w.videoBytes < 2000000, `el video pesa poco (${w && w.videoBytes} bytes)`);
   await page.waitForSelector('#wc-video');
@@ -119,13 +119,13 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
   await page.screenshot({ path: path.join(OUT, 'ficha.png') });
 
   // 4) «Siguiente sin foto o video» y el video que se para solo a los 8 segundos.
-  check(/Siguiente sin foto o video: Maslem Joseph/.test(await txt(page, '.sheet-f')), 'ofrece pasar al siguiente que le falta');
+  check(/Siguiente sin foto o video: Matias Batista/.test(await txt(page, '.sheet-f')), 'ofrece pasar al siguiente que le falta');
   await page.click('.sheet-f [data-act="w-card"]');
-  await page.waitForFunction(() => /Maslem Joseph/.test(document.querySelector('.sheet-h').textContent));
+  await page.waitForFunction(() => /Matias Batista/.test(document.querySelector('.sheet-h').textContent));
   await page.click('[data-act="w-video"]');
   await page.waitForFunction(() => { const v = document.querySelector('#cam-v'); return v && v.videoWidth > 0; }, null, { timeout: 10000 });
   await page.click('#cam-rec-btn');
-  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Maslem); return x.videoId ? x : null; }, 15000);
+  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Matias); return x.videoId ? x : null; }, 15000);
   check(w && w.videoSecs >= 7 && w.videoSecs <= 9, `si no lo paran, se para solo a los 8 segundos (${w && w.videoSecs} s)`);
 
   // 5) Si la cámara se cierra a mitad, se apaga.
@@ -138,13 +138,13 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
 
   // 6) Si la app no puede abrir la cámara, se usa la del teléfono (elegir archivo).
   await page.evaluate(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); });
-  await page.click(`.att-row [data-act="w-card"][data-id="${I.w.Tipo}"]`);
+  await page.click(`.att-row [data-act="w-card"][data-id="${I.w.Teofilo}"]`);
   await page.waitForSelector('.wcard');
   const pngFile = path.join(OUT, 'cara.png');
   await page.screenshot({ path: pngFile, clip: { x: 0, y: 0, width: 300, height: 200 } });
   const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-act="w-photo"]')]);
   await fc.setFiles(pngFile);
-  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Tipo); return x.photoId ? x : null; }, 8000);
+  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Teofilo); return x.photoId ? x : null; }, 8000);
   const ph2 = w && await page.evaluate(async (id) => { const b = await RT.assets.get(id); const bm = await createImageBitmap(b); return { type: b.type, w: bm.width, h: bm.height }; }, w.photoId);
   check(ph2 && ph2.type === 'image/jpeg' && ph2.w === ph2.h && ph2.w === 400, `sin permiso de cámara, se toma con la del teléfono y queda cuadrada (${ph2 && ph2.w}×${ph2 && ph2.h})`);
   await page.click('.sheet-h [data-act="sheet-close"]');
@@ -169,14 +169,14 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:size=600x900', '-frames:v', '1', tall]);
   await page.setViewportSize({ width: 390, height: 844 });
   await settle(page, 600);
-  await page.click(`.att-row [data-act="w-card"][data-id="${I.w.Tipo}"]`);
+  await page.click(`.att-row [data-act="w-card"][data-id="${I.w.Teofilo}"]`);
   await page.waitForSelector('.wcard');
   check(await page.locator('.wcard [data-act="w-pick"]').count() === 2, 'la ficha tiene «Subir de la galería» para la foto y para el video');
   let [fc2] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-act="w-pick"][data-k="video"]')]);
   const inp = await fc2.element().evaluate((e) => ({ cap: e.hasAttribute('capture'), acc: e.accept }));
   check(!inp.cap && inp.acc === 'video/*', 'el botón abre la galería (no la cámara)');
   await fc2.setFiles(clip);
-  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Tipo); return x.videoId ? x : null; }, 8000);
+  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Teofilo); return x.videoId ? x : null; }, 8000);
   check(w && w.videoSrc === 'galeria' && w.videoType === 'video/webm' && w.videoSecs === 3 && w.videoBytes > 1000, `el video de la galería se guarda con su duración (${w && w.videoSecs} s) y su tipo`);
   await page.waitForSelector('#wc-video');
   const v2 = await page.waitForFunction(() => { const v = document.querySelector('#wc-video'); return v && v.readyState >= 1 ? v.duration : null; }, null, { timeout: 10000 }).then((h) => h.jsonValue()).catch(() => null);
@@ -184,14 +184,14 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
   check(/Subido de la galería el \d+ \w+ de \d{4} por A\. Robles · 3 s · \d+ KB/.test(await txt(page, '.wcard')), 'dice que se subió de la galería, cuándo, quién, los segundos y el tamaño');
   [fc2] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-act="w-pick"][data-k="photo"]')]);
   await fc2.setFiles(tall);
-  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Tipo); return x.photoSrc === 'galeria' ? x : null; }, 8000);
+  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Teofilo); return x.photoSrc === 'galeria' ? x : null; }, 8000);
   const ph3 = w && await page.evaluate(async (id) => { const b = await RT.assets.get(id); const bm = await createImageBitmap(b); return { w: bm.width, h: bm.height }; }, w.photoId);
   check(ph3 && ph3.w === 480 && ph3.h === 480, 'una foto vertical de la galería queda cuadrada y pequeña');
   // Un .MOV del iPhone que llega sin tipo.
   await page.waitForSelector('[data-act="w-pick"][data-k="video"]');
   [fc2] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-act="w-pick"][data-k="video"]')]);
   await fc2.setFiles({ name: 'IMG_0412.MOV', mimeType: '', buffer: fs.readFileSync(clip) });
-  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Tipo); return x.videoType === 'video/quicktime' ? x : null; }, 8000);
+  w = await waitUntil(async () => { const x = await wdoc(page, I.w.Teofilo); return x.videoType === 'video/quicktime' ? x : null; }, 8000);
   check(w && w.videoType === 'video/quicktime', 'un .MOV sin tipo se guarda como video de iPhone');
   // Uno demasiado pesado: avisa y no lo sube.
   await page.waitForSelector('[data-act="w-pick"][data-k="video"]');
@@ -199,11 +199,11 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
   [fc2] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-act="w-pick"][data-k="video"]')]);
   await fc2.setFiles({ name: 'largo.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(46 * 1048576) });
   await page.waitForFunction(() => /Recórtalo en Fotos/.test(document.querySelector('#toast').textContent), null, { timeout: 8000 }).catch(() => {});
-  check(/pesa 46(\.0)? MB.*Recórtalo en Fotos/.test(await txt(page, '#toast')) && (await wdoc(page, I.w.Tipo)).videoId === before, 'un video muy pesado no se sube y dice cómo recortarlo');
+  check(/pesa 46(\.0)? MB.*Recórtalo en Fotos/.test(await txt(page, '#toast')) && (await wdoc(page, I.w.Teofilo)).videoId === before, 'un video muy pesado no se sube y dice cómo recortarlo');
   // Compartir el video.
   await page.click('[data-act="w-video-share"]');
   await page.waitForSelector('.ready');
-  check(/Video - Tipo Carlet - EMMA\.mov/.test(await txt(page, '.ready')), '«Compartir el video» lo prepara con el nombre del obrero');
+  check(/Video - Teofilo Camilo - EMMA\.mov/.test(await txt(page, '.ready')), '«Compartir el video» lo prepara con el nombre del obrero');
   await page.click('.sheet-h [data-act="sheet-close"]');
 
   console.log('problemas:', problems.length ? problems : 'ninguno');

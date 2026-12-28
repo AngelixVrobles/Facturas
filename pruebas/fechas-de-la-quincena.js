@@ -67,14 +67,14 @@ const setDate = async (page, d) => { await page.fill('#att-start-d', d); await p
     const m = await proj('MALTA', 1), e = await proj('EMMA', 2), t = await proj('TORRE', 3);
     const w = {};
     let n = 0;
-    for (const [pid, name] of [[e, 'Marcelo'], [e, 'Maslem'], [m, 'Carlet'], [t, 'Tipo']]) { const r = db.collection('workers').doc(); await r.set({ projectId: pid, name, role: 'Ayudante', pay: 1000, active: true, seq: ++n, createdAt: '2026-11-01T10:00:00.000Z' }); w[name] = r.id; }
+    for (const [pid, name] of [[e, 'Marino'], [e, 'Matias'], [m, 'Camilo'], [t, 'Teofilo']]) { const r = db.collection('workers').doc(); await r.set({ projectId: pid, name, role: 'Ayudante', pay: 1000, active: true, seq: ++n, createdAt: '2026-11-01T10:00:00.000Z' }); w[name] = r.id; }
     const ok = { e: 'ok', p: 'ok', s: 'ok' };
     const sheet = async (x) => { const r = db.collection('asistencia').doc(); await r.set({ days: 14, entryLimit: '7:30', exitFrom: '5:00', marks: {}, surprise: {}, createdAt: '2026-11-08T10:00:00.000Z', ...x }); return r.id; };
-    const m1 = await sheet({ projectId: m, start: '2026-11-15', workers: [w.Carlet] });
-    const e1 = await sheet({ projectId: e, start: '2026-11-08', days: 7, workers: [w.Marcelo, w.Maslem], marks: { [w.Marcelo]: { 1: ok, 2: { e: 't', p: 'ok', s: 'ok' } }, [w.Maslem]: { 1: ok } }, surprise: { 2: '9:15' }, half: { 1: true } });
-    const e2 = await sheet({ projectId: e, start: '2026-11-15', workers: [w.Marcelo, w.Maslem], marks: { [w.Marcelo]: { 1: ok }, [w.Maslem]: { 1: ok } }, surprise: { 1: '10:00' }, half: { 2: true }, createdAt: '2026-11-15T10:00:00.000Z' });
-    const t1 = await sheet({ projectId: t, start: '2026-11-08', workers: [w.Tipo], marks: { [w.Tipo]: { 1: ok, 2: ok, 8: { e: 't', p: 'ok', s: 'ok' } } }, surprise: { 8: '10:00' }, half: { 8: true } });
-    const t2 = await sheet({ projectId: t, start: '2026-11-22', workers: [w.Tipo], createdAt: '2026-11-16T12:00:00.000Z' });
+    const m1 = await sheet({ projectId: m, start: '2026-11-15', workers: [w.Camilo] });
+    const e1 = await sheet({ projectId: e, start: '2026-11-08', days: 7, workers: [w.Marino, w.Matias], marks: { [w.Marino]: { 1: ok, 2: { e: 't', p: 'ok', s: 'ok' } }, [w.Matias]: { 1: ok } }, surprise: { 2: '9:15' }, half: { 1: true } });
+    const e2 = await sheet({ projectId: e, start: '2026-11-15', workers: [w.Marino, w.Matias], marks: { [w.Marino]: { 1: ok }, [w.Matias]: { 1: ok } }, surprise: { 1: '10:00' }, half: { 2: true }, createdAt: '2026-11-15T10:00:00.000Z' });
+    const t1 = await sheet({ projectId: t, start: '2026-11-08', workers: [w.Teofilo], marks: { [w.Teofilo]: { 1: ok, 2: ok, 8: { e: 't', p: 'ok', s: 'ok' } } }, surprise: { 8: '10:00' }, half: { 8: true } });
+    const t2 = await sheet({ projectId: t, start: '2026-11-22', workers: [w.Teofilo], createdAt: '2026-11-16T12:00:00.000Z' });
     return { m, e, t, w, m1, e1, e2, t1, t2 };
   });
   await page.reload();
@@ -105,8 +105,8 @@ const setDate = async (page, d) => { await page.fill('#att-start-d', d); await p
   await waitUntil(async () => (await sheets(page, I.e))[0].start === '2026-11-01', 5000);
   let [a, b] = await sheets(page, I.e);
   console.log('     emma:', JSON.stringify([a, b].map((x) => ({ start: x.start, days: x.days, marks: x.marks, surprise: x.surprise, half: x.half }))));
-  check(a.id === I.e1 && a.start === '2026-11-01' && a.days === 14 && a.marks[I.w.Marcelo][8].e === 'ok' && a.marks[I.w.Marcelo][9].e === 't' && a.marks[I.w.Maslem][8].e === 'ok' && a.surprise[9] === '9:15' && a.half[8] === true && a.workers.length === 2, 'EMMA: del 1 al 14, con las marcas del 9 y el 10 en sus fechas (y la hora del pase y el medio día)');
-  check(b.id === I.e2 && b.start === '2026-11-15' && b.days === 14 && b.marks[I.w.Marcelo][1].e === 'ok' && b.surprise[1] === '10:00' && b.half[2] === true, 'EMMA: la de ahora sigue del 15 al 28 con lo del lunes 16');
+  check(a.id === I.e1 && a.start === '2026-11-01' && a.days === 14 && a.marks[I.w.Marino][8].e === 'ok' && a.marks[I.w.Marino][9].e === 't' && a.marks[I.w.Matias][8].e === 'ok' && a.surprise[9] === '9:15' && a.half[8] === true && a.workers.length === 2, 'EMMA: del 1 al 14, con las marcas del 9 y el 10 en sus fechas (y la hora del pase y el medio día)');
+  check(b.id === I.e2 && b.start === '2026-11-15' && b.days === 14 && b.marks[I.w.Marino][1].e === 'ok' && b.surprise[1] === '10:00' && b.half[2] === true, 'EMMA: la de ahora sigue del 15 al 28 con lo del lunes 16');
   const tor = await sheets(page, I.t);
   check(tor.length === 2 && tor[0].start === '2026-11-08' && tor[1].start === '2026-11-22', 'sin marcar la casilla, TORRE no se tocó');
   await waitUntil(async () => /Del 15 al 28 de nov de 2026/.test(await txt(page, '.att-period')), 5000);
@@ -129,7 +129,7 @@ const setDate = async (page, d) => { await page.fill('#att-start-d', d); await p
   await page.click('#toast .toast-act');
   await waitUntil(async () => { const l = await sheets(page, I.e); return l.length === 2 && l[0].start === '2026-11-01' && l[1].start === '2026-11-15'; }, 5000);
   [a, b] = await sheets(page, I.e);
-  check(a.start === '2026-11-01' && b.start === '2026-11-15' && a.marks[I.w.Marcelo][9].e === 't' && b.marks[I.w.Marcelo][1].e === 'ok', '«Deshacer» deja las quincenas como estaban, con sus marcas');
+  check(a.start === '2026-11-01' && b.start === '2026-11-15' && a.marks[I.w.Marino][9].e === 't' && b.marks[I.w.Marino][1].e === 'ok', '«Deshacer» deja las quincenas como estaban, con sus marcas');
   // La pantalla ya tiene las dos quincenas de vuelta (se espera a que la app las vea).
   await waitUntil(async () => /Del 15 al 28 de nov de 2026/.test(await txt(page, '.att-period')) && !(await page.isDisabled('[data-act="att-prev"]')), 8000);
   await settle(page, 600);
@@ -155,15 +155,15 @@ const setDate = async (page, d) => { await page.fill('#att-start-d', d); await p
   await waitUntil(async () => (await sheets(page, I.t))[0].start === '2026-11-01', 5000);
   const [t1, t2] = await sheets(page, I.t);
   console.log('     torre:', JSON.stringify([t1, t2].map((x) => ({ start: x.start, days: x.days, marks: x.marks, surprise: x.surprise, half: x.half }))));
-  check(t1.start === '2026-11-01' && t1.days === 14 && t1.marks[I.w.Tipo][8].e === 'ok' && t1.marks[I.w.Tipo][9].e === 'ok' && !t1.marks[I.w.Tipo][15] && Object.keys(t1.surprise).length === 0, 'TORRE: del 1 al 14 con las marcas del 9 y el 10');
-  check(t2.start === '2026-11-15' && t2.days === 14 && t2.marks[I.w.Tipo][1].e === 't' && t2.surprise[1] === '10:00' && t2.half[1] === true && (await sheets(page, I.t)).length === 2, 'TORRE: del 15 al 28 con lo del lunes 16, y no queda la del 22 al 5');
+  check(t1.start === '2026-11-01' && t1.days === 14 && t1.marks[I.w.Teofilo][8].e === 'ok' && t1.marks[I.w.Teofilo][9].e === 'ok' && !t1.marks[I.w.Teofilo][15] && Object.keys(t1.surprise).length === 0, 'TORRE: del 1 al 14 con las marcas del 9 y el 10');
+  check(t2.start === '2026-11-15' && t2.days === 14 && t2.marks[I.w.Teofilo][1].e === 't' && t2.surprise[1] === '10:00' && t2.half[1] === true && (await sheets(page, I.t)).length === 2, 'TORRE: del 15 al 28 con lo del lunes 16, y no queda la del 22 al 5');
   const mon = await sheets(page, I.m);
   check(mon.length === 1 && mon[0].start === '2026-11-15', 'MALTA no cambió (ya iba así)');
   await goProj(page, 'TORRE');
   await waitUntil(async () => /Del 15 al 28 de nov de 2026/.test(await txt(page, '.att-period')), 5000);
   await page.click('.att-day[data-k="1"]');
   await settle(page, 300);
-  check(/Del 15 al 28 de nov de 2026/.test(await txt(page, '.att-period')) && /Tipo/.test(await txt(page, '.att-row')), 'TORRE muestra la de ahora con su obrero');
+  check(/Del 15 al 28 de nov de 2026/.test(await txt(page, '.att-period')) && /Teofilo/.test(await txt(page, '.att-row')), 'TORRE muestra la de ahora con su obrero');
   await page.screenshot({ path: path.join(OUT, 'despues.png') });
 
   console.log('problemas:', problems.length ? problems : 'ninguno');

@@ -59,7 +59,7 @@ const halfOf = async (page, pname) => { const P = Object.fromEntries((await docs
     const a = RT.db.collection('projects').doc(); await a.set({ name: 'Residencial EMMA', createdAt: '2026-09-01T10:00:00.000Z' });
     const b = RT.db.collection('projects').doc(); await b.set({ name: 'Capri 2', createdAt: '2026-09-02T10:00:00.000Z' });
     let n = 0;
-    for (const [pid, name, role, pay] of [[a.id, 'Marcelo', 'Ayudante', 1200], [a.id, 'Maslem', 'Ayudante', 1100], [b.id, 'Pedro', 'Albañil', 1300]]) {
+    for (const [pid, name, role, pay] of [[a.id, 'Marino', 'Ayudante', 1200], [a.id, 'Matias', 'Ayudante', 1100], [b.id, 'Pedro', 'Albañil', 1300]]) {
       await RT.db.collection('workers').doc().set({ projectId: pid, name, role, pay, active: true, seq: ++n, createdAt: '2026-11-01T10:00:00.000Z' });
     }
   });
@@ -80,12 +80,12 @@ const halfOf = async (page, pname) => { const P = Object.fromEntries((await docs
   await page.click('.att-day[data-k="1"]');
   check(await page.getAttribute('[data-act="att-half"][data-v="0"]', 'aria-pressed') === 'true', 'cada día viene de día entero');
   await page.click('[data-act="att-all"][data-f="e"]');
-  check(await val(page, 'Marcelo') === '1' && await val(page, 'Maslem') === '1', 'día entero: el que vino cuenta 1');
+  check(await val(page, 'Marino') === '1' && await val(page, 'Matias') === '1', 'día entero: el que vino cuenta 1');
 
   // 2) Medio día: todo cuenta la mitad; el día lleva ½; se ofrece ponerlo en la otra obra.
   await page.click('[data-act="att-half"][data-v="1"]');
   await page.waitForFunction(() => /½/.test(document.querySelector('.att-day[data-k="1"]').textContent));
-  check(await val(page, 'Marcelo') === '0.5' && await val(page, 'Maslem') === '0.5', 'medio día: el que vino cuenta ½');
+  check(await val(page, 'Marino') === '0.5' && await val(page, 'Matias') === '0.5', 'medio día: el que vino cuenta ½');
   check(await page.getAttribute('[data-act="att-half"][data-v="1"]', 'aria-pressed') === 'true' && /½/.test(await txt(page, '.att-day[data-k="1"] span')), 'el botón «Medio día» queda marcado y el día dice ½');
   const tmsg = await txt(page, '#toast');
   check(new RegExp(`Medio día el lunes ${MON.getDate()} en esta obra\\.`).test(tmsg) && /También en la otra obra/.test(tmsg), `avisa y ofrece ponerlo también en la otra obra («${tmsg}»)`);
@@ -93,18 +93,18 @@ const halfOf = async (page, pname) => { const P = Object.fromEntries((await docs
   await page.click('#toast .toast-act');
   await settle(page, 600);
   check((await halfOf(page, 'Residencial EMMA'))[1] === true && (await halfOf(page, 'Capri 2'))[1] === true, 'con un toque, el lunes queda de medio día en las dos obras');
-  await mark(page, 'Maslem', 'e', 't');
-  check(await val(page, 'Maslem') === '0.25', 'si llegó tarde en un medio día, se le descuenta la mitad de lo de siempre (¼)');
+  await mark(page, 'Matias', 'e', 't');
+  check(await val(page, 'Matias') === '0.25', 'si llegó tarde en un medio día, se le descuenta la mitad de lo de siempre (¼)');
 
   // 3) El sábado es día entero.
   await page.click('.att-day[data-k="6"]');
-  await mark(page, 'Marcelo', 'e', 'ok');
-  check(await val(page, 'Marcelo') === '1' && await page.getAttribute('[data-act="att-half"][data-v="0"]', 'aria-pressed') === 'true', 'el sábado cuenta el día entero');
+  await mark(page, 'Marino', 'e', 'ok');
+  check(await val(page, 'Marino') === '1' && await page.getAttribute('[data-act="att-half"][data-v="0"]', 'aria-pressed') === 'true', 'el sábado cuenta el día entero');
 
   // 4) Resumen: los días y el pago con el medio día; dice qué día fue.
   const sum = await page.$$eval('#v-asistencia table.sum tr', (trs) => trs.map((tr) => [...tr.children].map((td) => (td.querySelector('.pname') || td).textContent.trim()).join(' ')).join(' | '));
   console.log('     resumen:', sum);
-  check(/Marcelo 1\.5 RD\$1,800\.00/.test(sum) && /Maslem 0\.25 RD\$275\.00/.test(sum) && /Total 1\.75 RD\$2,075\.00/.test(sum), 'resumen: Marcelo 1.5 días (½ + el sábado) RD$1,800; Maslem ¼ RD$275');
+  check(/Marino 1\.5 RD\$1,800\.00/.test(sum) && /Matias 0\.25 RD\$275\.00/.test(sum) && /Total 1\.75 RD\$2,075\.00/.test(sum), 'resumen: Marino 1.5 días (½ + el sábado) RD$1,800; Matias ¼ RD$275');
   check(new RegExp(`Medio día: lunes ${MON.getDate()}\\.`).test(await txt(page, '#v-asistencia')), `el resumen dice «Medio día: lunes ${MON.getDate()}»`);
 
   // 5) Excel y PDF: el día lleva ½ y la nota explica.
@@ -117,7 +117,7 @@ rs = list(wb['Resumen'].iter_rows(values_only=True))
 print(json.dumps({'head': [c for c in pl[3] if c], 'nota': [str(r[0]) for r in pl if r and r[0] and '½ =' in str(r[0])], 'res': {r[0]: r[2] for r in rs[5:] if r and r[0]}}, ensure_ascii=False, default=str))
 `, xl]).toString());
   console.log('     excel:', JSON.stringify(xr).slice(0, 300));
-  check(xr.head.includes(`L ${MON.getDate()}/${MON.getMonth() + 1} ½`) && xr.nota.length === 1 && xr.res.Marcelo === 1.5 && xr.res.Maslem === 0.25, 'Excel: el lunes dice ½, la nota lo explica y el resumen cuenta el medio día');
+  check(xr.head.includes(`L ${MON.getDate()}/${MON.getMonth() + 1} ½`) && xr.nota.length === 1 && xr.res.Marino === 1.5 && xr.res.Matias === 0.25, 'Excel: el lunes dice ½, la nota lo explica y el resumen cuenta el medio día');
   const pdf = await download(page, '[data-act="att-pdf"]', 'medio-dia.pdf');
   const pt = pdfText(pdf);
   check(/½ = medio día/.test(pt) && new RegExp(`L\\s*${MON.getDate()}\\s*½`).test(pt) && /Total a pagar: RD\$2,075\.00/.test(pt), 'PDF: el lunes dice ½, con la nota y el total');

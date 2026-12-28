@@ -36,7 +36,7 @@ async function seed(page) {
     const c = RT.db.collection('invoices').doc(); await c.set({ ...base, supplier: 'Ferretería Ochoa', rnc: '131023452', number: 'B0100000502', date: '2026-11-02', amount: 1000, itbis: 152.54, fileId: null, fileType: 'image/jpeg', fileName: 'c.jpg' });
     const pay = RT.db.collection('payments').doc(); await pay.set({ name: 'Pago semana 45', date: '2026-11-06', status: 'armando', invoiceIds: [b.id, c.id], createdAt: '2026-11-06T10:00:00.000Z' });
     const W = [];
-    for (const [n, r, py] of [['Marcelo Peña', 'Ayudante', 1200], ['Maslem Díaz', 'Ayudante', 1100], ['Felipe Ruiz', 'Terminador', 1500]]) { const w = RT.db.collection('workers').doc(); await w.set({ projectId: p.id, name: n, role: r, pay: py, active: true, createdAt: '2026-11-01T10:00:00.000Z' }); W.push(w.id); }
+    for (const [n, r, py] of [['Marino Peña', 'Ayudante', 1200], ['Matias Díaz', 'Ayudante', 1100], ['Fermin Ruiz', 'Terminador', 1500]]) { const w = RT.db.collection('workers').doc(); await w.set({ projectId: p.id, name: n, role: r, pay: py, active: true, createdAt: '2026-11-01T10:00:00.000Z' }); W.push(w.id); }
     const marks = { [W[0]]: { 1: { e: 'ok', p: 'ok', s: 'cc' }, 2: { e: 'ok', s: 'c' } }, [W[1]]: { 1: { e: 't', p: 'x', s: 'ok' } }, [W[2]]: { 1: { e: 'x' } } };
     await RT.db.collection('asistencia').doc().set({ projectId: p.id, start: '2026-11-01', days: 14, entryLimit: '7:30', exitFrom: '5:00', workers: W, marks, surprise: { 1: '10:15' }, createdAt: '2026-11-01T10:00:00.000Z' });
     return { a: a.id, b: b.id, c: c.id, pay: pay.id };
@@ -107,7 +107,7 @@ async function seed(page) {
   });
   console.log('     planilla:', JSON.stringify({ heads: plan.heads, fila1: plan.rows[0] }));
   check(plan.heads.length === 17 && plan.heads[0] === 'Obrero' && plan.heads[1] === 'D 1' && plan.heads[2] === 'L 2' && plan.heads[15] === 'Días' && plan.heads[16] === 'Pago', 'la planilla: obrero, los 14 días y los totales');
-  check(plan.rows.length === 3 && /Marcelo Peña/.test(plan.rows[0][0]) && plan.rows[0][2] === '✓ ✓ 1½1.5' && plan.rows[0][3] === '✓ · C1', 'cada día con su entrada, pase y salida, y lo que cuenta (' + plan.rows[0][2] + ' / ' + plan.rows[0][3] + ')');
+  check(plan.rows.length === 3 && /Marino Peña/.test(plan.rows[0][0]) && plan.rows[0][2] === '✓ ✓ 1½1.5' && plan.rows[0][3] === '✓ · C1', 'cada día con su entrada, pase y salida, y lo que cuenta (' + plan.rows[0][2] + ' / ' + plan.rows[0][3] + ')');
   check(plan.rows[2][2] === 'x0' && plan.rows[0][15] === '2.5' && /RD\$3,000\.00/.test(plan.rows[0][16]), 'la falta se ve, y los días y el pago de la quincena');
   check(plan.daysHidden && plan.cols >= 2 && plan.over === 0, `los botones de los días se quitan (la planilla los tiene) y las tarjetas van en ${plan.cols} columnas, con los botones adentro`);
   await page.screenshot({ path: path.join(OUT, 'planilla.png') });

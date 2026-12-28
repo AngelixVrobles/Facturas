@@ -67,19 +67,19 @@ const val = async (page, name) => (await rowOf(page, name).locator('.att-val').t
   // 1) Obreros: se anotan una vez.
   await page.click('#v-asistencia [data-act="att-workers"]');
   await page.waitForSelector('#w-add');
-  for (const [n, r, p] of [['Marcelo', 'Ayudante', '1200'], ['Maslem', 'Ayudante', '1000'], ['Felipe', 'Terminador', '1500']]) {
+  for (const [n, r, p] of [['Marino', 'Ayudante', '1200'], ['Matias', 'Ayudante', '1000'], ['Fermin', 'Terminador', '1500']]) {
     await page.fill('#w-name', n); await page.fill('#w-role', r); await page.fill('#w-pay', p);
     await page.click('#w-add button[type="submit"]');
     await page.waitForFunction((x) => [...document.querySelectorAll('.w-list input[data-wf="name"]')].some((i) => i.value === x), n);
   }
   let workers = await docs(page, 'workers');
-  check(workers.length === 3 && workers.every((w) => w.projectId === pid && w.active === true) && workers.find((w) => w.name === 'Marcelo').pay === 1200, 'tres obreros con función y pago por día');
-  const mas = page.locator('.w-row', { has: page.locator('input[data-wf="name"][value="Maslem"]') });
+  check(workers.length === 3 && workers.every((w) => w.projectId === pid && w.active === true) && workers.find((w) => w.name === 'Marino').pay === 1200, 'tres obreros con función y pago por día');
+  const mas = page.locator('.w-row', { has: page.locator('input[data-wf="name"][value="Matias"]') });
   await mas.locator('input[data-wf="pay"]').fill('1100');
   await mas.locator('input[data-wf="pay"]').dispatchEvent('change');
   await settle(page);
   workers = await docs(page, 'workers');
-  check(workers.find((w) => w.name === 'Maslem').pay === 1100, 'se cambia el pago escribiendo en la casilla');
+  check(workers.find((w) => w.name === 'Matias').pay === 1100, 'se cambia el pago escribiendo en la casilla');
   await page.click('.sheet-h [data-act="sheet-close"]');
 
   // 2) Empezar la quincena (de domingo a sábado dos veces).
@@ -94,36 +94,36 @@ const val = async (page, name) => (await rowOf(page, name).locator('.att-val').t
   // 3) Lunes: todos entran, uno tarde, uno no vino; pase sorpresa; salida, uno corrido hasta la salida.
   await page.click('.att-day[data-k="1"]');
   await page.click('[data-act="att-all"][data-f="e"]');
-  await mark(page, 'Maslem', 'e', 't');
-  await mark(page, 'Felipe', 'e', 'x');
+  await mark(page, 'Matias', 'e', 't');
+  await mark(page, 'Fermin', 'e', 'x');
   await page.click('[data-act="att-surprise"]');
-  await mark(page, 'Maslem', 'p', 'x');
+  await mark(page, 'Matias', 'p', 'x');
   await page.click('[data-act="att-all"][data-f="s"]');
-  await mark(page, 'Marcelo', 's', 'cc');
-  check(await val(page, 'Marcelo') === '1.5' && await val(page, 'Maslem') === '0.5' && await val(page, 'Felipe') === '0', 'lunes: Marcelo 1½ = 1.5, Maslem (tarde: descuenta ½; sin estar en el pase) 0.5, Felipe no vino 0');
+  await mark(page, 'Marino', 's', 'cc');
+  check(await val(page, 'Marino') === '1.5' && await val(page, 'Matias') === '0.5' && await val(page, 'Fermin') === '0', 'lunes: Marino 1½ = 1.5, Matias (tarde: descuenta ½; sin estar en el pase) 0.5, Fermin no vino 0');
   check(/Pase sorpresa: \d{1,2}:\d{2}/.test(await page.textContent('.att-quick')), 'el pase sorpresa guarda la hora');
   await page.screenshot({ path: path.join(OUT, 'pase-de-lista.png') });
-  // Martes: Marcelo corrido y se fue antes (C), Maslem se fue antes (x).
+  // Martes: Marino corrido y se fue antes (C), Matias se fue antes (x).
   await page.click('.att-day[data-k="2"]');
-  await mark(page, 'Marcelo', 's', 'c');
-  await mark(page, 'Maslem', 's', 'x');
-  check(await val(page, 'Marcelo') === '1' && await val(page, 'Maslem') === '0.5', 'martes: C cuenta 1 y se fue antes ½');
-  // Sábado: Felipe viene; el sábado es día entero.
+  await mark(page, 'Marino', 's', 'c');
+  await mark(page, 'Matias', 's', 'x');
+  check(await val(page, 'Marino') === '1' && await val(page, 'Matias') === '0.5', 'martes: C cuenta 1 y se fue antes ½');
+  // Sábado: Fermin viene; el sábado es día entero.
   await page.click('.att-day[data-k="6"]');
-  await mark(page, 'Felipe', 'e', 'ok');
-  check(await val(page, 'Felipe') === '1' && !/el sábado vale/.test(await page.textContent('#v-asistencia')) && /T descuenta 0\.5 día/.test(await page.textContent('#v-asistencia')), 'sábado: Felipe vino y cuenta el día entero; la tardanza descuenta medio día (reglas de la empresa)');
+  await mark(page, 'Fermin', 'e', 'ok');
+  check(await val(page, 'Fermin') === '1' && !/el sábado vale/.test(await page.textContent('#v-asistencia')) && /T descuenta 0\.5 día/.test(await page.textContent('#v-asistencia')), 'sábado: Fermin vino y cuenta el día entero; la tardanza descuenta medio día (reglas de la empresa)');
   await settle(page, 900);
   sheets = await docs(page, 'asistencia');
   const W = Object.fromEntries((await docs(page, 'workers')).map((w) => [w.name, w.id]));
   const m = sheets[0].marks;
-  check(m[W.Marcelo][1].s === 'cc' && m[W.Maslem][1].e === 't' && m[W.Maslem][1].p === 'x' && m[W.Felipe][1].e === 'x' && !m[W.Felipe][1].p && m[W.Marcelo][2].e === 'ok' && m[W.Marcelo][2].s === 'c', 'las marcas quedaron guardadas');
+  check(m[W.Marino][1].s === 'cc' && m[W.Matias][1].e === 't' && m[W.Matias][1].p === 'x' && m[W.Fermin][1].e === 'x' && !m[W.Fermin][1].p && m[W.Marino][2].e === 'ok' && m[W.Marino][2].s === 'c', 'las marcas quedaron guardadas');
   check(/^\d{1,2}:\d{2}$/.test(sheets[0].surprise[1] || ''), 'la hora del pase sorpresa quedó guardada');
 
   // 4) Resumen: días y pago.
   const sumOf = () => page.$$eval('#v-asistencia table.sum tr', (trs) => trs.map((tr) => [...tr.children].map((td) => (td.querySelector('.pname') || td).textContent.trim()).join(' ')).join(' | '));
   const sum = await sumOf();
   console.log('     resumen:', sum);
-  check(/Marcelo 2\.5 RD\$3,000\.00/.test(sum) && /Maslem 1 RD\$1,100\.00/.test(sum) && /Felipe 1 RD\$1,500\.00/.test(sum) && /Total 4\.5 RD\$5,600\.00/.test(sum), 'resumen: Marcelo 2.5 días RD$3,000; Maslem 1 día RD$1,100; Felipe 1 día (el sábado) RD$1,500; total RD$5,600');
+  check(/Marino 2\.5 RD\$3,000\.00/.test(sum) && /Matias 1 RD\$1,100\.00/.test(sum) && /Fermin 1 RD\$1,500\.00/.test(sum) && /Total 4\.5 RD\$5,600\.00/.test(sum), 'resumen: Marino 2.5 días RD$3,000; Matias 1 día RD$1,100; Fermin 1 día (el sábado) RD$1,500; total RD$5,600');
   await page.$eval('#v-asistencia table.sum', (e) => e.scrollIntoView({ block: 'center' }));
   await settle(page, 200);
   await page.screenshot({ path: path.join(OUT, 'resumen-quincena.png') });
@@ -137,7 +137,7 @@ const val = async (page, name) => (await rowOf(page, name).locator('.att-val').t
   await page.waitForSelector('#att-rules-form', { state: 'detached' });
   await settle(page);
   const sum2 = await sumOf();
-  check(/Maslem 1\.5 RD\$1,650\.00/.test(sum2) && /T no descuenta/.test(await page.textContent('#v-asistencia')), 'con la regla cambiada, Maslem queda en 1.5 días (RD$1,650)');
+  check(/Matias 1\.5 RD\$1,650\.00/.test(sum2) && /T no descuenta/.test(await page.textContent('#v-asistencia')), 'con la regla cambiada, Matias queda en 1.5 días (RD$1,650)');
   const rs = await page.evaluate(async () => (await RT.db.doc('settings/asistencia').get()).data());
   check(rs.late === 0 && rs.saturday === 1 && rs.rev === 3, 'las reglas guardadas llevan su versión');
 
@@ -154,15 +154,15 @@ res['marcas'] = [c for c in pl[5] if c in ('✓', 'T', 'x', 'C', '1½')]
 print(json.dumps(res, ensure_ascii=False, default=str))
 `, xl]).toString());
   console.log('     excel:', JSON.stringify(xr));
-  check(xr.hojas.join('|') === 'Resumen|Planilla' && xr.res.Marcelo[0] === 2.5 && xr.res.Marcelo[1] === 3000 && xr.res.Felipe[0] === 1 && xr.res.Total[1] === 6150, 'Excel: resumen con días y pago, total RD$6,150');
-  check(xr.marcas.join('') === '✓✓1½✓C', 'Excel: la planilla de Marcelo con sus marcas (✓ ✓ 1½ y ✓ C)');
+  check(xr.hojas.join('|') === 'Resumen|Planilla' && xr.res.Marino[0] === 2.5 && xr.res.Marino[1] === 3000 && xr.res.Fermin[0] === 1 && xr.res.Total[1] === 6150, 'Excel: resumen con días y pago, total RD$6,150');
+  check(xr.marcas.join('') === '✓✓1½✓C', 'Excel: la planilla de Marino con sus marcas (✓ ✓ 1½ y ✓ C)');
   const pdf = await download(page, '[data-act="att-pdf"]', 'asistencia.pdf');
   const pt = pdfText(pdf);
-  check(/PASE DE LISTA — Residencial EMMA/.test(pt) && /Marcelo/.test(pt) && /Total a pagar: RD\$6,150\.00/.test(pt) && /Entrada hasta las: 7:30/.test(pt), 'PDF de la planilla con los obreros, la hora de entrada y el total');
+  check(/PASE DE LISTA — Residencial EMMA/.test(pt) && /Marino/.test(pt) && /Total a pagar: RD\$6,150\.00/.test(pt) && /Entrada hasta las: 7:30/.test(pt), 'PDF de la planilla con los obreros, la hora de entrada y el total');
   execFileSync('pdftoppm', ['-r', '70', '-png', '-singlefile', pdf, path.join(OUT, 'planilla')]);
   const blank = await download(page, '[data-act="att-blank"]', 'blanco.pdf');
   const bt = pdfText(blank);
-  check(/Felipe/.test(bt) && !/Total a pagar/.test(bt) && /17/.test(bt), 'planilla en blanco: con los nombres, sin marcas ni total, 17 renglones');
+  check(/Fermin/.test(bt) && !/Total a pagar/.test(bt) && /17/.test(bt), 'planilla en blanco: con los nombres, sin marcas ni total, 17 renglones');
   execFileSync('pdftoppm', ['-r', '70', '-png', '-singlefile', blank, path.join(OUT, 'planilla-blanco')]);
 
   // 7) Quincena siguiente y volver; las marcas siguen después de recargar.
@@ -177,17 +177,17 @@ print(json.dumps(res, ensure_ascii=False, default=str))
   await page.evaluate(() => document.querySelector('.tabs [data-tab="asistencia"]').click());
   await page.waitForSelector('.att-row');
   await page.click('.att-day[data-k="1"]');
-  check(await val(page, 'Marcelo') === '1.5', 'después de recargar, las marcas siguen ahí');
+  check(await val(page, 'Marino') === '1.5', 'después de recargar, las marcas siguen ahí');
 
   // 8) Un obrero que se va: no sale en las planillas nuevas; en la vieja, con sus marcas, se queda.
   await page.click('#v-asistencia [data-act="att-workers"]');
   await page.waitForSelector('#w-add');
-  await page.locator('.w-row', { has: page.locator('input[data-wf="name"][value="Felipe"]') }).locator('[data-act="att-w-toggle"]').click();
+  await page.locator('.w-row', { has: page.locator('input[data-wf="name"][value="Fermin"]') }).locator('[data-act="att-w-toggle"]').click();
   await settle(page, 600);
   workers = await docs(page, 'workers');
-  check(workers.find((w) => w.name === 'Felipe').active === false, 'Felipe: «Ya no está»');
+  check(workers.find((w) => w.name === 'Fermin').active === false, 'Fermin: «Ya no está»');
   await page.click('.sheet-h [data-act="sheet-close"]');
-  check((await page.$$('.att-row')).length === 3, 'en la quincena con sus marcas, Felipe sigue');
+  check((await page.$$('.att-row')).length === 3, 'en la quincena con sus marcas, Fermin sigue');
 
   // 9) Reglas guardadas con versiones anteriores: antes de la 1.11 (la tardanza no descontaba) y de la 1.11 a la 1.19 (el sábado valía medio día).
   await page.evaluate(() => RT.db.doc('settings/asistencia').set({ late: 0, surpriseMiss: 0, leftEarly: 0.5, corrido: 1, corridoFull: 1.5, saturday: 1, sunday: 1, updatedAt: '2026-11-01T10:00:00.000Z' }));
