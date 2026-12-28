@@ -65,10 +65,11 @@ const closeSheet = async (page) => { await page.click('.sheet-h [data-act="sheet
   await page.fill('#ab-note', 'Cheque 123');
   await page.click('[data-act="ab-add"]');
   await page.waitForFunction(() => /balance RD\$6,000\.00/.test((document.querySelector('#inv-abonos summary') || {}).textContent || ''), null, { timeout: 10000 });
+  await settle(page); // la caja se vuelve a dibujar, vacía, un momento después de guardar
   await page.fill('#ab-amt', '7000');
   await page.click('[data-act="ab-add"]');
-  await settle(page);
-  check(/pasa el balance/.test(await page.textContent('#toast')), 'un abono más grande que el balance no se acepta');
+  const noVa = await page.waitForFunction(() => /pasa el balance/.test(document.querySelector('#toast').textContent), null, { timeout: 5000 }).then(() => true).catch(() => false);
+  check(noVa && (await docs(page, 'invoices')).find((i) => i.id === ids.a).abonos.length === 1, 'un abono más grande que el balance no se acepta');
   await page.screenshot({ path: path.join(OUT, 'abonos.png') });
   await closeSheet(page);
   const card = (await page.textContent(`#f-list [data-act="open-inv"][data-id="${ids.a}"]`)).replace(/\s+/g, ' ');
