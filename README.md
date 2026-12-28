@@ -12,8 +12,9 @@ Este repositorio es el código. El recorrido por la app, pantalla por pantalla, 
 - **Órdenes de compra** en el formato de la empresa, con un QR: cuando llega la foto de la orden firmada, la app la reconoce y la adjunta sola.
 - **Orden, conduce y factura:** avisa si una factura cobra más de lo que suman sus conduces o si llegó más material del que pidió la orden.
 - **Pagos:** PDF para presentar —portada, totales por proyecto y por proveedor, firmas, y cada factura con sus conduces y su orden firmada— y un Excel detallado con varias hojas y filtros.
+- **Nómina de la obra:** sale del pase de lista, con los trabajos aparte y la foto de la visita, los avances de cada maestro contra lo acordado y los pagos fijos. El dueño la aprueba, cada persona firma en la pantalla al cobrar, el efectivo se cuadra y, al cerrarla, ya no se puede cambiar.
 - **La obra completa:** presupuesto contra lo gastado, traslados de materiales entre obras con su hoja firmada y las cuentas entre obras, pase de lista quincenal de los obreros e informe quincenal para el jefe.
-- **Equipo (opcional):** nube con Supabase que sincroniza el teléfono, la computadora y el teléfono del dueño, que aprueba los pagos desde el suyo.
+- **Equipo (opcional):** nube con Supabase que sincroniza el teléfono, la computadora y el teléfono del dueño, que aprueba los pagos y la nómina desde el suyo.
 - **Seguridad y respaldo:** PIN por aparato, historial de cada factura, papelera de 30 días, respaldo `.zip` y respaldos automáticos en la nube.
 
 ## Cómo está hecha
@@ -32,7 +33,7 @@ No necesita servidor ni cuenta: se instala como app y guarda todo en el aparato.
 
 ## Pruebas
 
-35 suites con Playwright que usan la app como lo haría una persona —agregar facturas, conduces, órdenes, pagos, el pase de lista— y revisan el resultado, incluido el contenido de los PDF y los Excel. Usan solo datos inventados y no necesitan internet ni claves.
+37 suites con Playwright que usan la app como lo haría una persona —agregar facturas, conduces, órdenes, pagos, el pase de lista, la nómina— y revisan el resultado, incluido el contenido de los PDF y los Excel. Usan solo datos inventados y no necesitan internet ni claves.
 
 ```bash
 node pruebas/correr.js

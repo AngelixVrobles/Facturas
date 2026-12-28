@@ -5593,6 +5593,9 @@ const nomWarns = (n, v) => {
   return un.length ? [{ k: 'visto', text: `${plural(un.length, 'trabajo aparte', 'trabajos aparte')} que nadie ha visto ${un.length === 1 ? 'terminado' : 'terminados'}: ${listY(un.map((l) => `${l.name}, ${l.what}`), 3)}.`, go: ['nom-line', 'Ver', un[0].id] }, ...base] : base;
 };
 
+// Al restaurar un respaldo, lo cerrado no vuelve atrás.
+const sealedNote = () => (S.nominas.some((n) => nomSt(n) === 'cerrada') ? ', menos las nóminas cerradas, que se quedan como están' : '');
+
 /* ---------- nómina: código de control ---------- */
 // Un código corto que sale de todo lo que se aprobó (personas, días, líneas y montos). Si algo cambiara después de
 // aprobada, el código ya no daría igual: la app lo revisa antes de pagar, y sale en el PDF para comparar.
@@ -6722,12 +6725,12 @@ async function nomPdf(n) {
 
   if (okd) {
     newPage();
-    T('Hoja de cobro', M, y - 14, 15, bold); Rt(`Se paga ${money(A.total)} a ${plural(v.per.length, 'cobro', 'cobros')}`, XR, y - 12, 9, font, grey);
+    T('Hoja de cobro', M, y - 14, 15, bold); Rt(`${money(A.total)} en ${plural(v.per.length, 'cobro', 'cobros')}`, XR, y - 12, 9, font, grey);
     y -= 22;
     T('Cada persona revisa su monto y firma, o pone su huella, al recibir el dinero. Nadie firma por otra persona.', M, y - 6, 8, font, grey); y -= 14;
     const cols = [['No.', 20, 'c'], ['Persona', 128, ''], ['Función', 76, ''], ['Por qué', 214, ''], ['Monto', 76, 'r'], ['Pago', 62, ''], ['Firma o huella', 160, '']];
     const cut = (e) => { const t = e.items.map((i) => `${i.label}: ${money(i.amount)}`); return e.items.length === 1 ? e.items[0].label : t.length > 4 ? [...t.slice(0, 3), `y ${t.length - 3} más: ${money(round2(e.items.slice(3).reduce((s, i) => s + i.amount, 0)))}`].join('; ') : t.join('; '); };
-    const rows = v.per.map((e, i) => { const p = pays[e.pk]; return { cells: [i + 1, e.name, e.role, cut(e), money(e.total), nomMethod(p && (p.how === 'transferencia' || p.how === 'cheque') ? p.how : e.method), ''], draw: (xs, yy, h) => { const x = xs[6]; pg.drawLine({ start: { x, y: yy }, end: { x, y: yy - h }, thickness: 0.4, color: rule }); if (!p) return; if (p.how === 'firma') { sign(p.sign, x + 6, yy - 3, 106, h - 6); const at = new Date(p.at); T(fmtDayMon(localDay(at)), x + 118, yy - h + 12, 6, font, grey); T(timeFmt.format(at), x + 118, yy - h + 5, 6, font, grey); } else if (p.how === 'nocobro') T('NO COBRÓ', x + 6, yy - h / 2 - 3, 9, bold, red); else if (p.ref) T(fit(`${NOM_HOW[p.how]}: ${p.ref}`, font, 7.5, 150), x + 6, yy - h / 2 - 3, 7.5); } }; });
+    const rows = v.per.map((e, i) => { const p = pays[e.pk]; return { cells: [i + 1, e.name, e.role, cut(e), money(e.total), nomMethod(p && (p.how === 'transferencia' || p.how === 'cheque') ? p.how : e.method), ''], draw: (xs, yy, h) => { const x = xs[6]; pg.drawLine({ start: { x, y: yy }, end: { x, y: yy - h }, thickness: 0.4, color: rule }); if (!p) return; if (p.how === 'firma') { sign(p.sign, x + 6, yy - 3, 106, h - 6); const at = new Date(p.at); T(fmtDayMon(localDay(at)), x + 118, yy - h + 12, 6, font, grey); T(timeFmt.format(at), x + 118, yy - h + 5, 6, font, grey); } else if (p.how === 'hoja') T(`Firmó en la hoja de papel · ${nomWhen(p.at).replace(/ de \d{4}/, '')}`, x + 6, yy - h + 5, 6, font, grey); else if (p.how === 'nocobro') T('NO COBRÓ', x + 6, yy - h / 2 - 3, 9, bold, red); else if (p.ref) T(fit(`${NOM_HOW[p.how]}: ${p.ref}`, font, 7.5, 150), x + 6, yy - h / 2 - 3, 7.5); } }; });
     rows.push({ total: true, cells: ['', 'Total', '', '', money(A.total), '', ''] });
     table(cols, rows, { rowH: 36, bold: [1, 4] });
     const k = n.cash || {};
@@ -6759,7 +6762,21 @@ async function nomPdf(n) {
       }
     }
   }
-  stampPages(out, font, rgb, `${nomNo(n)} · ${proj}${n.hash ? ' · Código ' + n.hash : ''}`, { x: M, y: 12 });
+  // La hoja que se firmó en papel va al final, si es de esta aprobación.
+  const paper = [];
+  if (n.signedFileId && ap && String(n.signedAt || '') >= String(ap.at || '')) {
+    try {
+      const buf = await (await getBlob(n.signedFileId)).arrayBuffer();
+      if (n.signedFileType === 'application/pdf') { const src = await PDFDocument.load(buf, { ignoreEncryption: true }); for (const p of await out.copyPages(src, src.getPageIndices())) paper.push(out.addPage(p)); }
+      else {
+        const img = isPng(buf) ? await out.embedPng(buf) : await out.embedJpg(buf), bw = W - 2 * M;
+        newPage(); T('La hoja firmada en papel', M, y - 14, 15, bold); Rt(`Adjunta desde el ${nomWhen(n.signedAt)}`, XR, y - 12, 9, font, grey); y -= 26;
+        const bh = y - M - 4, z = Math.min(bw / img.width, bh / img.height);
+        pg.drawImage(img, { x: M + (bw - img.width * z) / 2, y: y - img.height * z, width: img.width * z, height: img.height * z });
+      }
+    } catch (e) { console.warn('hoja firmada', e); newPage(); T('La hoja firmada en papel', M, y - 14, 15, bold); T('No está en este aparato. Se ve desde el que la adjuntó o con internet.', M, y - 30, 8, font, grey); }
+  }
+  stampPages(out, font, rgb, `${nomNo(n)} · ${proj}${n.hash ? ' · Código ' + n.hash : ''}`, { x: M, y: 12, own: new Set(out.getPages().filter((p) => !paper.includes(p))) });
   return out.save();
 }
 function nomWorkbook(n) {
@@ -7687,7 +7704,7 @@ async function askCloudRestore(name, btn) {
     cloudRestore = { name, docs };
     const box = $('#cbk-confirm');
     box.hidden = false;
-    box.innerHTML = `<div class="confirm"><p>Este respaldo es del ${esc(fmtDate(String(bk.exportedAt || '').slice(0, 10)))} y tiene ${plural(n('invoices'), 'factura', 'facturas')}, ${plural(n('orders'), 'orden', 'órdenes')} y ${plural(n('payments'), 'pago', 'pagos')}. Al restaurarlo, <b>todo vuelve a como estaba ese día</b>, en este y en los otros aparatos conectados. Antes se guarda una copia de cómo está ahora, por si acaso.</p><div class="actions"><button type="button" class="btn danger" data-act="cloud-bk-yes">Sí, restaurar</button><button type="button" class="btn" data-act="cloud-bk-no">No</button></div></div>`;
+    box.innerHTML = `<div class="confirm"><p>Este respaldo es del ${esc(fmtDate(String(bk.exportedAt || '').slice(0, 10)))} y tiene ${plural(n('invoices'), 'factura', 'facturas')}, ${plural(n('orders'), 'orden', 'órdenes')} y ${plural(n('payments'), 'pago', 'pagos')}. Al restaurarlo, <b>todo vuelve a como estaba ese día</b>, en este y en los otros aparatos conectados${sealedNote()}. Antes se guarda una copia de cómo está ahora, por si acaso.</p><div class="actions"><button type="button" class="btn danger" data-act="cloud-bk-yes">Sí, restaurar</button><button type="button" class="btn" data-act="cloud-bk-no">No</button></div></div>`;
     box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   } catch (e) {
     console.warn(e);
@@ -9326,7 +9343,7 @@ async function restoreBackup(file) {
     S.restoreFile = { docs: meta.docs, files, exportedAt: meta.exportedAt };
     if (box) {
       box.hidden = false;
-      box.innerHTML = `<div class="confirm"><p>Este respaldo es del ${esc(fmtDate(String(meta.exportedAt || '').slice(0, 10)) || 'día desconocido')} y tiene ${plural(invN, 'factura', 'facturas')}${ordN ? ' y ' + plural(ordN, 'orden de compra', 'órdenes de compra') : ''}. Al restaurarlo se <b>reemplaza todo</b> lo que hay ahora en la app.${RT.sync.status().on ? ` Como ${deviceWord()} está ${wide() ? 'conectada' : 'conectado'} a la nube, lo restaurado también se sube y les llega a los otros aparatos.` : ''}</p><div class="actions"><button type="button" class="btn danger solid" data-act="restore-yes">Reemplazar y restaurar</button><button type="button" class="btn" data-act="restore-no">Cancelar</button></div></div>`;
+      box.innerHTML = `<div class="confirm"><p>Este respaldo es del ${esc(fmtDate(String(meta.exportedAt || '').slice(0, 10)) || 'día desconocido')} y tiene ${plural(invN, 'factura', 'facturas')}${ordN ? ' y ' + plural(ordN, 'orden de compra', 'órdenes de compra') : ''}. Al restaurarlo se <b>reemplaza todo</b> lo que hay ahora en la app${sealedNote()}.${RT.sync.status().on ? ` Como ${deviceWord()} está ${wide() ? 'conectada' : 'conectado'} a la nube, lo restaurado también se sube y les llega a los otros aparatos.` : ''}</p><div class="actions"><button type="button" class="btn danger solid" data-act="restore-yes">Reemplazar y restaurar</button><button type="button" class="btn" data-act="restore-no">Cancelar</button></div></div>`;
     }
   } catch (e) {
     console.error(e);
