@@ -6779,8 +6779,9 @@ async function nomPdf(n) {
   newPage();
   const word = montoEnLetras(A.total), okd = st === 'aprobada' || st === 'cerrada';
   T(fit(proj, bold, 16, 400), M, y - 18, 16, bold); Rt(money(A.total), XR, y - 18, 18, bold);
-  const state = okd ? `Aprobada por ${ap ? ap.name : ''} el ${nomWhen(ap && ap.at)}${ap && ap.via === 'cuenta' ? ', desde su cuenta' : ', con su firma'}${st === 'cerrada' ? ` · Cerrada el ${nomWhen(n.closedAt)}` : ''}` : st === 'aprobar' ? 'TODAVÍA NO ESTÁ APROBADA: no se paga con esta hoja.' : 'BORRADOR: todavía no está aprobada, no se paga con esta hoja.';
+  const state = okd ? `Aprobada por ${ap ? ap.name : ''} el ${nomWhen(ap && ap.at)}${ap && ap.via === 'cuenta' ? ', desde su cuenta' : ', con su firma'}` : st === 'aprobar' ? 'TODAVÍA NO ESTÁ APROBADA: no se paga con esta hoja.' : 'BORRADOR: todavía no está aprobada, no se paga con esta hoja.';
   T(fit(state, okd ? font : bold, 8.5, 430), M, y - 32, 8.5, okd ? font : bold, okd ? green : red);
+  if (st === 'cerrada') T(`Cerrada el ${nomWhen(n.closedAt)}`, M, y - 43, 8.5, font, green);
   if (word) Rt(fit('Son: ' + word, font, 7.5, 300), XR, y - 30, 7.5, font, grey);
   Rt([`Efectivo ${money(A.cash)}`, A.other ? `transferencia o cheque ${money(A.other)}` : '', plural(uniqList(v.per.map((e) => e.wid)).length, 'persona', 'personas')].filter(Boolean).join('  ·  '), XR, y - 40, 7.5, font, grey);
   y -= 52;

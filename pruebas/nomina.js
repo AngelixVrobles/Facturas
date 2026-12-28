@@ -331,6 +331,7 @@ const PEOPLE = [['juan', 'Juan Peralta', 'Ayudante', 1100], ['pedro', 'Pedro Alm
   check(PEOPLE.every((p) => px.includes(p[1])) && /Domingo Reyes/.test(px) && /Alexis Marte/.test(px) && /TRF-100/.test(px), 'y a cada persona con su cobro');
   check(/Fotos de los trabajos aparte/.test(px) && execFileSync('pdfimages', ['-list', pdf]).toString().split(' image ').length - 1 === 3, 'y las fotos de antes y después');
   check(/Firmó en la hoja de papel/.test(px) && /La hoja firmada en papel Adjunta desde el/.test(px) && /NO COBRÓ/.test(px), 'dice quién firmó en papel y quién no cobró, y trae esa hoja al final');
+  check(/Cerrada el \d{1,2} \S+ de \d{4}, \d{1,2}:\d\d [ap]\. m\./.test(px), 'y arriba, cuándo se cerró, con la hora completa');
   const xl = await download(V + '[data-act="nom-xlsx"]', 'nomina.xlsx');
   const X = JSON.parse(execFileSync('python3', ['-c', `
 import openpyxl, sys, json
