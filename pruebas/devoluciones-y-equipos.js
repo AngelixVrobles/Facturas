@@ -226,7 +226,7 @@ print(json.dumps([[r[0], r[4] if len(r) > 4 else None] for r in rows if r and r[
   await page.click(`#f-list [data-act="open-inv"][data-id="${I.i4}"]`);
   await page.waitForSelector('[data-act="inv-to-cr"]');
   await page.click('[data-act="inv-to-cr"]');
-  await waitUntil(async () => (await crs(page)).some((c) => c.amount === 1500), 5000);
+  await waitUntil(async () => (await crs(page)).some((c) => c.amount === 1500) && !(await docs(page, 'invoices')).some((i) => i.id === I.i4), 5000); // primero se crea el saldo y después se quita la factura
   check((await crs(page)).some((c) => c.amount === 1500 && c.supplier === 'Herrería Peña') && !(await docs(page, 'invoices')).some((i) => i.id === I.i4), '«Es una hoja de devolución» la pasa a saldo a favor (y deja de ser factura)');
   await page.waitForSelector('#cr-form');
   await page.click('.sheet-h [data-act="sheet-close"]');
