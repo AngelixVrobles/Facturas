@@ -33,7 +33,7 @@ No necesita servidor ni cuenta: se instala como app y guarda todo en el aparato.
 
 ## Pruebas
 
-38 suites con Playwright que usan la app como lo haría una persona —agregar facturas, conduces, órdenes, pagos, el pase de lista, la nómina— y revisan el resultado, incluido el contenido de los PDF y los Excel. Usan solo datos inventados y no necesitan internet ni claves.
+39 suites con Playwright que usan la app como lo haría una persona —agregar facturas, conduces, órdenes, pagos, el pase de lista, la nómina— y revisan el resultado, incluido el contenido de los PDF y los Excel. Usan solo datos inventados y no necesitan internet ni claves.
 
 ```bash
 node pruebas/correr.js

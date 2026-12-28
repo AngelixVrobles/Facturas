@@ -85,13 +85,17 @@
   const snapDoc = (p, d) => ({ id: p.split('/').pop(), exists: d !== undefined, data: () => d, metadata: meta });
   const depth = (p) => p.split('/').length;
   const parentOf = (p) => p.split('/').slice(0, -1).join('/');
+  // La lista se arma al entregarla, no al avisar: aunque dos avisos lleguen en otro orden, siempre vale lo último guardado.
   function deliver(l) {
-    if (l.kind === 'doc') { setTimeout(() => { if (listeners.has(l)) l.cb(snapDoc(l.path, cache.get(l.path))); }, 0); return; }
-    const docs = [...cache.entries()]
-      .filter(([p]) => p.startsWith(l.path + '/') && depth(p) === depth(l.path) + 1)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([p, d]) => snapDoc(p, d));
-    setTimeout(() => { if (listeners.has(l)) l.cb({ docs, size: docs.length, empty: !docs.length, docChanges: () => [], metadata: meta }); }, 0);
+    setTimeout(() => {
+      if (!listeners.has(l)) return;
+      if (l.kind === 'doc') { l.cb(snapDoc(l.path, cache.get(l.path))); return; }
+      const docs = [...cache.entries()]
+        .filter(([p]) => p.startsWith(l.path + '/') && depth(p) === depth(l.path) + 1)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([p, d]) => snapDoc(p, d));
+      l.cb({ docs, size: docs.length, empty: !docs.length, docChanges: () => [], metadata: meta });
+    }, 0);
   }
   function notify(path) {
     const coll = parentOf(path);
@@ -106,7 +110,7 @@
   const sealedDocs = () => [...cache.entries()].filter(([p, d]) => sealed(p, d)).map(([path, data]) => ({ path, data: clone(data) }));
   const SEALED = { code: 'sealed', message: 'La nómina está cerrada' };
   // El cambio entra a la memoria al instante, para que otro cambio al mismo documento que llegue enseguida lo
-  // tome en cuenta (si no, el segundo pisaba al primero). Si no se puede guardar, se deshace.
+  // tome en cuenta (si no, el segundo pisaba al primero). Si no se puede guardar, se deshace y se avisa, por si ya se veía.
   async function putDoc(path, data) {
     const value = freeze(clone(data));
     const prev = cache.get(path);
@@ -115,7 +119,7 @@
     try {
       await run('docs', 'readwrite', (s) => s.put(value, path));
     } catch (e) {
-      if (cache.get(path) === value) { if (prev === undefined) cache.delete(path); else cache.set(path, prev); }
+      if (cache.get(path) === value) { if (prev === undefined) cache.delete(path); else cache.set(path, prev); notify(path); }
       throw e;
     }
     notify(path);
