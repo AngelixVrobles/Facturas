@@ -243,6 +243,8 @@ print(json.dumps({ws.title: [[[c.value, c.fill.fgColor.rgb if c.fill.fill_type =
   L = await plan(V + '.nom-tbl', 'Luis Féliz'); S = await plan(V + '.nom-tbl', 'Santo Encarnación');
   check(L[4] === 'And' && L[5] === 'And' && S[4] === '0.5And' && L[3] === '1' && /And = estuvo en los andamios, lo paga el socio/.test(await view(pc)) && (await sec('Días en los andamios', pc)).rows.length === 3, 'y la nómina en la computadora, sin ponerlos en rojo como una falta');
   check(await pc.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'cabe en la pantalla de la computadora');
+  const cut = await pc.$$eval(V + '.nom-tbl .c-aname b, ' + V + '.nom-tbl .c-aname small', (l) => ({ all: l.map((x) => x.textContent).join(' | '), cut: l.filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent) }));
+  check(/días? en andamios/.test(cut.all) && !cut.cut.length, 'y cuántos días estuvo en los andamios se lee completo debajo del nombre' + (cut.cut.length ? ': se corta ' + cut.cut.join(', ') : ''));
 
   await browser.close();
   server.close();
