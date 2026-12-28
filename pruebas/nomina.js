@@ -337,8 +337,14 @@ const PEOPLE = [['juan', 'Juan Peralta', 'Ayudante', 1100], ['pedro', 'Pedro Alm
 import openpyxl, sys, json
 wb = openpyxl.load_workbook(sys.argv[1])
 print(json.dumps({ws.title: [[c.value for c in r] for r in ws.iter_rows()] for ws in wb.worksheets}, default=str))`, xl]).toString());
+  const look = JSON.parse(execFileSync('python3', ['-c', `
+import openpyxl, sys, json
+wb = openpyxl.load_workbook(sys.argv[1])
+days = [c for r in wb['Nómina'].iter_rows(min_row=6, max_row=5 + int(sys.argv[2]), min_col=4, max_col=17) for c in r if c.value is not None]
+print(json.dumps({'x': [[c.alignment.horizontal, c.font.color.rgb if c.font.color else ''] for c in days if c.value == 'x'], 'mid': all(c.alignment.horizontal == 'center' for c in days), 'why': wb['Cobros']['D6'].alignment.wrap_text, 'pay': [wb['Cobros']['E6'].number_format, wb['Cobros']['E6'].alignment.vertical]}))`, xl, String(PEOPLE.length)]).toString());
   const flat = JSON.stringify(X);
   check(Object.keys(X).length >= 4 && PEOPLE.every((p) => flat.includes(p[1])) && flat.includes('218700') && flat.includes('176700') && flat.includes('con foto'), 'el Excel trae sus hojas (' + Object.keys(X).join(', ') + ')');
+  check(look.mid && look.x.length > 0 && look.x.every((c) => c[0] === 'center' && c[1] === 'FFB42318') && look.why === true && /RD\$/.test(look.pay[0]) && look.pay[1] === 'top', 'los días van centrados, la «x» en rojo, y los textos largos bajan de línea en vez de cortarse');
 
   /* ---------- 10. La siguiente: lo que quedó de antes ---------- */
   await page.click('#back'); await page.waitForSelector(V + '[data-act="nom-new"][data-id="q2"]');
