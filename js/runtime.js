@@ -98,11 +98,17 @@
     for (const l of listeners) if ((l.kind === 'coll' && l.path === coll) || (l.kind === 'doc' && l.path === path)) deliver(l);
   }
   function notifyAll() { for (const l of listeners) deliver(l); }
+  /* El candado de la nómina: una nómina cerrada (ya se pagó y se cuadró) no se cambia ni se borra. Se respeta aquí, en un
+     solo sitio, para todo lo que toca los datos: la app, lo que baja de otro aparato y los respaldos que se restauran. */
+  const sealed = (path, d) => path.startsWith('nominas/') && !!d && d.status === 'cerrada';
+  const sealedDocs = () => [...cache.entries()].filter(([p, d]) => sealed(p, d)).map(([path, data]) => ({ path, data: clone(data) }));
+  const SEALED = { code: 'sealed', message: 'La nómina está cerrada' };
   // El cambio entra a la memoria al instante, para que otro cambio al mismo documento que llegue enseguida lo
   // tome en cuenta (si no, el segundo pisaba al primero). Si no se puede guardar, se deshace.
   async function putDoc(path, data) {
     const value = freeze(clone(data));
     const prev = cache.get(path);
+    if (sealed(path, prev) && stable(prev) !== stable(value)) throw SEALED;
     cache.set(path, value);
     try {
       await run('docs', 'readwrite', (s) => s.put(value, path));
@@ -125,7 +131,7 @@
         if (!cur) throw { code: 'invalid_argument', message: 'El documento no existe' };
         await putDoc(path, { ...clone(cur), ...clone(data) });
       },
-      async delete() { await run('docs', 'readwrite', (s) => s.delete(path)); cache.delete(path); notify(path); markDirty(path); },
+      async delete() { if (sealed(path, cache.get(path))) throw SEALED; await run('docs', 'readwrite', (s) => s.delete(path)); cache.delete(path); notify(path); markDirty(path); },
       onSnapshot(cb, err) {
         const l = { kind: 'doc', path, cb };
         listeners.add(l);
@@ -339,7 +345,55 @@
       saveFiles();
     }
   }
+  /* Una nómina la tocan varios aparatos a la vez: uno anota los cobros con su firma y otro lo que se vio en la obra. Con las
+     demás cosas vale lo último que se guardó; aquí eso borraría firmas. Por eso las dos copias se juntan: cada cobro, cada
+     línea y cada visto por separado (vale el más nuevo), y el paso en que va (armar, aprobar, pagar) lo da la que está más
+     adelante. Lo que se quitó deja su marca, para que la otra copia no lo devuelva. */
+  const firm = (n) => !!n && (n.status === 'aprobada' || n.status === 'cerrada');
+  const later = (a, b, k = 'at') => (!a || (b && String(b[k] || '') >= String(a[k] || '')) ? b || a : a);
+  function mergeNom(a, b) { // a: la de este aparato; b: la de la nube
+    // Cerrada no se toca. Si se cerró en los dos sin verse, vale la que se cerró primero.
+    if (a.status === 'cerrada' || b.status === 'cerrada') return b.status !== 'cerrada' || (a.status === 'cerrada' && String(a.closedAt || '') < String(b.closedAt || '')) ? a : b;
+    const live = (n, o) => n.status === 'aprobada' && o.status !== 'aprobada' && Object.values(n.pays || {}).some((p) => p && !p.off);
+    const hi = live(a, b) ? a : live(b, a) ? b : (a.rev || 0) !== (b.rev || 0) ? ((a.rev || 0) > (b.rev || 0) ? a : b) : later(a, b, 'updatedAt'), lo = hi === a ? b : a;
+    const both = (x = {}, y = {}) => { const o = {}; for (const k of new Set([...Object.keys(x || {}), ...Object.keys(y || {})])) o[k] = later((x || {})[k], (y || {})[k]); return o; };
+    const gone = {};
+    for (const g of [a.gone, b.gone]) for (const [k, at] of Object.entries(g || {})) if (!gone[k] || at > gone[k]) gone[k] = at;
+    const lines = [];
+    for (const l of [...(hi.lines || []), ...(lo.lines || []).filter((x) => !(hi.lines || []).some((y) => y.id === x.id))]) {
+      const x = (a.lines || []).find((k) => k.id === l.id), y = (b.lines || []).find((k) => k.id === l.id), one = later(x, y);
+      if (gone[l.id] && gone[l.id] >= String(one.at || '')) continue;
+      const seen = both(x && x.seen, y && y.seen);
+      lines.push(Object.keys(seen).length || one.seen ? { ...one, seen } : one);
+    }
+    const signed = later(a, b, 'signedAt'), hist = new Map();
+    for (const e of [...(b.hist || []), ...(a.hist || [])]) hist.set(e.at + '|' + e.what, e);
+    const out = { ...hi, lines, gone, pays: both(a.pays, b.pays), cash: later(a.cash, b.cash) || null, rev: Math.max(a.rev || 0, b.rev || 0), updatedAt: later(a, b, 'updatedAt').updatedAt, hist: [...hist.values()].sort((x, y) => String(x.at).localeCompare(String(y.at))).slice(-200) };
+    for (const k of ['signedFileId', 'signedFileType', 'signedThumbId', 'signedAt']) if (signed[k] !== undefined) out[k] = signed[k];
+    return out;
+  }
+  async function putMerged(path, data) {
+    const value = freeze(clone(data));
+    cache.set(path, value);
+    await run('docs', 'readwrite', (s) => s.put(value, path));
+    notify(path);
+  }
+  // Antes de subir una nómina se mira cómo está en la nube y se juntan las dos.
+  async function mergeNominas() {
+    const paths = [...dirty.keys()].filter((p) => p.startsWith('nominas/'));
+    for (let i = 0; i < paths.length; i += 20) {
+      const r = await api(`/rest/v1/docs?select=path,data,deleted&path=in.(${paths.slice(i, i + 20).map((p) => encodeURIComponent(`"${p}"`)).join(',')})`);
+      for (const row of await r.json()) {
+        if (row.deleted || !row.data || !dirty.has(row.path)) continue;
+        const cur = cache.get(row.path);
+        if (cur === undefined && !firm(row.data)) continue; // se borró aquí
+        const next = cur === undefined ? row.data : mergeNom(cur, row.data); // ya aprobada en otro aparato: no se borra, vuelve
+        if (cur === undefined || stable(next) !== stable(cur)) await putMerged(row.path, next);
+      }
+    }
+  }
   async function pushDocs() {
+    await mergeNominas();
     const entries = [...dirty.entries()];
     for (let i = 0; i < entries.length; i += 200) {
       const batch = entries.slice(i, i + 200);
@@ -390,6 +444,16 @@
         if (seen) seen.add(row.path);
         if (dirty.has(row.path)) continue;
         const cur = cache.get(row.path);
+        // Una nómina que vuelve distinta de la que hay aquí: se juntan las dos, y si a la de la nube le faltaba algo, se sube otra vez.
+        if (cur !== undefined && row.path.startsWith('nominas/')) {
+          const next = !row.deleted && row.data ? mergeNom(cur, row.data) : firm(cur) ? cur : null;
+          if (next && (row.deleted || stable(next) !== stable(row.data))) {
+            if (stable(next) !== stable(cur)) await putMerged(row.path, next);
+            markDirty(row.path);
+            if (next.signedThumbId) wanted.push(next.signedThumbId);
+            continue;
+          }
+        }
         if (row.deleted) { if (cur !== undefined) apply.push(row); continue; }
         if (cur !== undefined && stable(cur) === stable(row.data)) continue;
         apply.push(row);
@@ -564,6 +628,13 @@
     return { docs: [...cache.entries()].map(([path, data]) => ({ path, data })), files: files.map((r) => ({ id: r.key, type: r.value.type, createdAt: r.value.createdAt, buf: r.value.buf })) };
   }
   async function importAll({ docs, files }) {
+    // Las nóminas cerradas de este aparato se quedan como están, con la foto de su hoja firmada.
+    await loadAll().catch(() => {});
+    const seal = sealedDocs(), sealFiles = [];
+    for (const id of seal.flatMap((x) => [x.data.signedFileId, x.data.signedThumbId]).filter(Boolean)) {
+      const rec = files.some((f) => f.id === id) ? null : await run('files', 'readonly', (s) => s.get(id)).catch(() => null);
+      if (rec) sealFiles.push([id, rec]);
+    }
     const d = await openIdb();
     await new Promise((res, rej) => {
       const t = d.transaction(['docs', 'files'], 'readwrite');
@@ -572,7 +643,9 @@
       ds.clear();
       fs.clear();
       for (const x of docs) ds.put(x.data, x.path);
+      for (const x of seal) ds.put(x.data, x.path);
       for (const f of files) fs.put({ buf: f.buf, type: f.type, size: f.buf.byteLength, createdAt: f.createdAt || new Date().toISOString() }, f.id);
+      for (const [id, rec] of sealFiles) fs.put(rec, id);
       t.oncomplete = () => res();
       t.onerror = () => rej(storeErr(t.error));
       t.onabort = () => rej(storeErr(t.error));
@@ -590,13 +663,14 @@
     await loadAll();
     const before = new Set(cache.keys());
     const kept = keep.filter((p) => cache.has(p)).map((p) => ({ path: p, data: clone(cache.get(p)) }));
+    const seal = sealedDocs(); // las nóminas cerradas no vuelven atrás
     const d = await openIdb();
     await new Promise((res, rej) => {
       const t = d.transaction('docs', 'readwrite');
       const ds = t.objectStore('docs');
       ds.clear();
       for (const x of docs) if (!keep.includes(x.path)) ds.put(x.data, x.path);
-      for (const x of kept) ds.put(x.data, x.path);
+      for (const x of [...seal, ...kept]) ds.put(x.data, x.path);
       t.oncomplete = () => res();
       t.onerror = () => rej(storeErr(t.error));
       t.onabort = () => rej(storeErr(t.error));
@@ -626,5 +700,5 @@
     return { db, assets, user, sample: ai }[name] || null;
   }
 
-  window.RT = { db, assets, ai, sync, exportAll, importAll, importDocs, persist, openIdb, use };
+  window.RT = { db, assets, ai, sync, exportAll, importAll, importDocs, persist, openIdb, stable, use };
 })();

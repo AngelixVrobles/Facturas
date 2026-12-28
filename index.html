@@ -504,11 +504,11 @@ body.pin-locked > *:not(.lock) { visibility: hidden; }
 .hist-list small { color: var(--muted); }
 .hist-list .h-ch { display: block; margin-top: 2px; font-family: var(--font-data); font-size: 12px; }
 .f-filters { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-/* En el teléfono: 5 pestañas; Asistencia y Proyectos van en «Más». */
+/* En el teléfono: 5 pestañas; Asistencia, Nómina, Traslados y Proyectos van en «Más». */
 .tabs .more-tab { display: none; }
 @media (max-width: 959px) {
   .tabs-in { grid-template-columns: repeat(5, 1fr); }
-  .tabs [data-tab="asistencia"], .tabs [data-tab="proyectos"], .tabs [data-tab="traslados"] { display: none; }
+  .tabs [data-tab="asistencia"], .tabs [data-tab="nominas"], .tabs [data-tab="proyectos"], .tabs [data-tab="traslados"] { display: none; }
   .tabs .more-tab { display: flex; }
   .tabs button { font-size: 12px; }
 }
@@ -890,6 +890,122 @@ input[type="date"]::-webkit-calendar-picker-indicator { margin: 0 0 0 4px; paddi
 .ord-tbl tr.req-row td, .ord-tbl tr.req-row:hover td { background: var(--surface-2); padding: 7px 10px; font-size: 13.5px; cursor: default; }
 .ord-tbl tr.req-row .req-lbl { color: var(--muted); }
 .ord-tbl tr.req-row .req-n { color: var(--muted); font: 12.5px var(--font-data); margin-left: 4px; }
+/* 1.41: la nómina. */
+.msg.hint > svg + span { flex: 1 1 0; min-width: 0; }
+.nsteps { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; counter-reset: s; }
+.nsteps li { counter-increment: s; border-top: 3px solid var(--line); padding-top: 7px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.nsteps li::before { content: counter(s) ". "; font-family: var(--font-data); }
+.nsteps li.done { border-color: var(--paid); color: var(--ink); }
+.nsteps li.cur { border-color: var(--accent); color: var(--ink); }
+.nom-make { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.nom-make .grow { flex: 1 1 200px; min-width: 0; }
+.nom-make small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; }
+.nom-make .btn { flex: none; }
+.nom-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.nom-h b { font-size: 15px; font-weight: 600; white-space: nowrap; }
+.nom-sec .b-bar { flex: none; }
+.nl-list { display: flex; flex-direction: column; }
+.nl { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 4px 11px; align-items: start; width: 100%; padding: 10px 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--ink); text-align: left; }
+.nl:first-child { border-top: 0; }
+.nl .w-av { cursor: inherit; }
+.nl-mid { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 14px; line-height: 1.35; }
+.nl-top { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.nl-top > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.nl-top > b:first-child { font-size: 15px; font-weight: 650; }
+.nl-mid small { color: var(--muted); font-size: 12.5px; }
+.nl-mid small b { color: var(--ink); font-weight: 600; }
+.nl-mid > span, .nl-mid small { overflow-wrap: anywhere; }
+.nl-amt { flex: none; font: 600 14.5px/1.35 var(--font-data); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nl-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.nl-pills svg { width: 13px; height: 13px; margin-right: 4px; }
+.nl.bad .nl-mid small { color: var(--warn); }
+.nl.off b { color: var(--muted); }
+.nom-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.nom-list li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
+.nom-list li:first-child { border-top: 0; }
+.nom-list li > svg, .nom-list .ck { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--pend); }
+.nom-list li > span { flex: 1 1 210px; min-width: 0; }
+.nom-list li > .btn { flex: none; margin-left: 28px; }
+.nom-list b.mono { white-space: nowrap; }
+.nom-errs li > svg { color: var(--warn); }
+.nom-list.check li.ok > svg { color: var(--paid); }
+.nom-list.check li.ok > span { color: var(--muted); }
+.nom-list .ck { border: 2px solid var(--muted); border-radius: 50%; }
+.nd-list { display: flex; flex-direction: column; }
+.nd-list.pad { padding: 2px 14px 8px; }
+.nd { display: flex; justify-content: space-between; gap: 6px 14px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
+.nd:first-child { border-top: 0; }
+.nd > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.nd-v { flex: none; max-width: 62%; text-align: right; }
+.nd-v b { font: 600 14px/1.4 var(--font-data); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nd-v b.bad { color: var(--warn); }
+.nd-v small { display: block; color: var(--muted); font-size: 12.5px; }
+.nd-v small span { white-space: nowrap; }
+.nd-v i + span::before { content: "· "; }
+.nd-v i { font-style: normal; font-weight: 600; color: var(--pend); }
+.nd-v i.down { color: var(--paid); }
+.nom-notes { margin: 0; padding: 10px 0 0 18px; border-top: 1px solid var(--line); font-size: 14px; }
+.nom-notes li + li { margin-top: 3px; }
+.nom-old { padding: 2px 14px 10px; }
+.nom-old .nom-make { border: 0; border-radius: 0; background: none; padding: 10px 0; }
+.nom-old .nom-make + .nom-make { border-top: 1px solid var(--line); }
+.nom-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.nd-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.nd-day { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; padding: 5px 0 4px; border: 1px solid var(--line); border-radius: 9px; text-align: center; }
+.nd-day span { font-size: 11px; font-weight: 600; color: var(--muted); }
+.nd-day b { font: 650 14.5px/1.3 var(--font-data); }
+.nd-day small { font: 10.5px/1.3 var(--font-data); color: var(--muted); min-height: 1.3em; }
+.nd-day.off { background: var(--surface-2); border-color: transparent; }
+.nd-day.abs b { color: var(--warn); }
+.nd-day.ap { background: var(--accent-soft); border-color: transparent; }
+.nd-day.ap b { color: var(--accent); }
+.lb { font: 650 12.5px/1.2 var(--font-body); color: var(--muted); letter-spacing: .02em; }
+.seg.seg2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.seg.seg2 button, #nj-time button { justify-content: center; min-height: 40px; }
+#nj-time button span { white-space: normal; text-align: center; }
+#nj-form .help { font-family: var(--font-body); }
+.pad { display: block; width: 100%; height: 160px; border: 1.5px dashed var(--muted); border-radius: 12px; background: var(--paper); touch-action: none; cursor: crosshair; }
+.pad-f { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.sign { display: block; width: 100%; max-width: 300px; height: auto; padding: 6px; border: 1px solid var(--line); border-radius: 12px; }
+.btn.seen { justify-content: flex-start; text-align: left; }
+.btn.seen svg { width: 19px; height: 19px; padding: 1px; border: 1.5px solid var(--muted); border-radius: 5px; color: transparent; }
+.btn.seen small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--muted); overflow-wrap: anywhere; }
+.btn.seen[aria-pressed="true"] { background: var(--paid-bg); border-color: color-mix(in srgb, var(--paid) 45%, var(--line)); }
+.btn.seen[aria-pressed="true"] svg { background: var(--paid); border-color: var(--paid); color: var(--surface); }
+.btn.seen[aria-pressed="true"] small { color: var(--ink); }
+.seen-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.nompay .wc-media { display: flex; justify-content: center; }
+.nompay .wc-photo { width: 148px; height: 148px; }
+.np-t { align-items: center; text-align: center; }
+.np-other { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 14px; }
+.np-other .fields { padding: 0; }
+.np-other .actions .btn { flex: 1 1 140px; }
+.ma-top { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.ma-top .grow { flex: 1; min-width: 0; }
+#ma-jobs { display: flex; flex-direction: column; gap: 10px; }
+.att-jobs { display: flex; flex-direction: column; gap: 8px; }
+.aj { display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+.aj-t { display: flex; flex-direction: column; gap: 1px; padding: 0; border: 0; background: none; color: var(--ink); text-align: left; font-size: 14px; }
+.aj-t b { font-size: 15px; font-weight: 650; }
+.aj-t small { color: var(--muted); font-size: 12.5px; }
+.aj-b { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 360px) { .seen-row, .aj-b { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 960px) {
+  #v-nominas .list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .nom-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+  .nom-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .nom-list li { flex-wrap: nowrap; }
+  .nom-list li > .btn { margin-left: 0; }
+  #v-nominas .nsteps, #v-nominas > .actions { max-width: 760px; }
+  .nom-tbl { min-width: 980px; }
+  .nom-tbl .w-aname { width: 196px; } .nom-tbl .w-adays { width: 58px; } .nom-tbl .w-npay { width: 104px; }
+  .nom-tbl .aname-in > div { overflow: hidden; }
+  .nom-tbl .row-btn { display: block; max-width: 100%; }
+  .nom-tbl .att-h .th-txt { padding: 7px 2px; text-align: center; font-size: 12px; }
+  .nom-tbl .att-h .th-txt b { font-family: var(--font-data); color: var(--ink); }
+  .aj { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+}
+@media (max-width: 959px) { .nom-2, .nom-col { display: contents; } }
 </style>
 </head>
 <body>
@@ -967,6 +1083,8 @@ input[type="date"]::-webkit-calendar-picker-indicator { margin: 0 0 0 4px; paddi
 
   <section id="v-asistencia" class="view" hidden></section>
 
+  <section id="v-nominas" class="view" hidden></section>
+
   <section id="v-traslados" class="view" hidden>
     <button type="button" class="btn primary block" data-act="tr-new" id="t-new">Nuevo traslado de materiales</button>
     <div id="t-acc"></div>
@@ -1003,6 +1121,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { margin: 0 0 0 4px; paddi
     <button type="button" data-act="tab" data-tab="pagos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 9.5v5M17.5 9.5v5"/></svg><span>Pagos</span></button>
     <button type="button" class="more-tab" data-act="more-menu"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg><span>Más</span></button>
     <button type="button" data-act="tab" data-tab="asistencia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M8 2.5v3M16 2.5v3M4 9.5h16M8.5 14.5l2.2 2.2 4.8-4.8"/></svg><span>Asistencia</span></button>
+    <button type="button" data-act="tab" data-tab="nominas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="7.5" r="3"/><path d="M2.5 19v-1.5A4.5 4.5 0 0 1 7 13h2a4.5 4.5 0 0 1 3 1.1"/><circle cx="17" cy="16" r="4.6"/><path d="M17 13.4v5.2M18.5 14.6h-2.2a.9.9 0 0 0 0 1.8h1.4a.9.9 0 0 1 0 1.8h-2.2"/></svg><span>Nómina</span></button>
     <button type="button" data-act="tab" data-tab="proyectos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>Proyectos</span></button>
     <p class="nav-keys"><span><kbd>/</kbd> buscar</span> · <span><kbd>N</kbd> agregar</span> · <span><kbd>Esc</kbd> cerrar</span></p>
     <button type="button" class="nav-only" data-act="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Ajustes</span></button>
