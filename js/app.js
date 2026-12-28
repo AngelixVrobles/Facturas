@@ -5918,7 +5918,7 @@ function nomDriftHTML(n) {
   for (const wid of new Set([...live.people, ...n.frozen.people].map((p) => p.wid))) { const a = n.frozen.people.find((p) => p.wid === wid), b = live.people.find((p) => p.wid === wid), x = round2((b ? was(b) : 0) - (a ? was(a) : 0)); if (x) d.push(`${(b || a).name} ${x > 0 ? '+' : '−'}${fmtDays(Math.abs(x))}`); }
   // Lo que otro aparato anotó, cambió o quitó cuando ya estaba mandada: no entra en lo aprobado.
   const who = (l) => nomLineWho({ ...l, name: (wById(l.wid) || l).name || '' }), late = (n.lines || []).filter((l) => !n.frozen.lines.some((x) => x.id === l.id && x.at === l.at)).concat(n.frozen.lines.filter((x) => !(n.lines || []).some((l) => l.id === x.id)));
-  return (late.length ? `<div class="msg warn">${ICON.alert}<span>En otro aparato se anotó, cambió o quitó algo después de mandarla, y lo aprobado no lo tiene: ${esc(listY(late.map(who), 4))}. Si va en esta, toca «Corregir»; si no, anótalo en la próxima.</span></div>` : '')
+  return (late.length ? `<div class="msg warn">${ICON.alert}<span>En otro aparato se anotó, cambió o quitó algo después de mandarla, y lo aprobado no lo tiene: ${esc(listY(late.map(who), 4))}. ${nomSt(n) === 'cerrada' || Object.keys(nomPays(n)).length ? 'Anótalo en la próxima.' : 'Si va en esta, toca «Corregir»; si no, anótalo en la próxima.'}</span></div>` : '')
     + (d.length ? `<div class="msg hint">${ICON.alert}<span>El pase de lista cambió después de mandarla (${esc(listY(d, 6))}). Lo aprobado no cambia; la diferencia va en la nómina siguiente.</span></div>` : '');
 }
 function nomPeopleHTML(n, v) {

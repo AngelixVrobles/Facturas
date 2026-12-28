@@ -12,9 +12,18 @@ create table if not exists public.docs (
 create index if not exists docs_updated_at_idx on public.docs (updated_at);
 
 -- La hora del cambio la pone la nube (no el teléfono), para que todos los teléfonos ordenen los cambios igual.
+-- Una nómina cerrada no se cambia ni se borra, ni desde un teléfono con la app sin actualizar: si llega otra versión, se queda
+-- la que estaba. Si se cerró en dos teléfonos sin señal, vale la que se cerró primero (igual que en la app).
 create or replace function public.docs_touch() returns trigger
 language plpgsql as $$
 begin
+  if tg_op = 'UPDATE' and old.path like 'nominas/%' and not old.deleted and old.data->>'status' = 'cerrada'
+     and not (new.path = old.path and not new.deleted and coalesce(new.data->>'status', '') = 'cerrada'
+              and coalesce(new.data->>'closedAt', '') collate "C" < coalesce(old.data->>'closedAt', '') collate "C") then
+    new.path := old.path;
+    new.data := old.data;
+    new.deleted := false;
+  end if;
   new.updated_at := clock_timestamp();
   new.updated_by := auth.uid();
   return new;
