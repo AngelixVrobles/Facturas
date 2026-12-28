@@ -224,8 +224,8 @@ const adjust = async (pg, w, sg, amount, why) => { await pg.click(V + '[data-act
   await b.click(V + '[data-act="nom-approve"]'); await until(async () => (await nom(b, 'q2')).status === 'aprobada'); await syncNow(b); await until(() => (cloud('q2').data || {}).status === 'aprobada');
   const extra = JSON.parse(JSON.stringify(cloud('q2').data)); extra.lines.push({ id: 'colada', t: 'ajuste', wid: 'juan', name: 'Juan Peralta', amount: 5000, why: 'Anotado tarde', at: new Date().toISOString(), who: 'Otro teléfono' });
   docs.set('nominas/q2', { path: 'nominas/q2', deleted: false, updated_at: nowTs(), data: extra }); await syncNow(a);
-  await until(async () => /En otro aparato se anotó/.test(await view(a)));
-  check(/En otro aparato se anotó, cambió o quitó algo después de mandarla, y lo aprobado no lo tiene: Ajuste de Juan Peralta/.test(await view(a)) && (await nom(a, 'q2')).frozen.totals.total === 46500, 'lo que otro teléfono agregó tarde no entra en lo aprobado, y se avisa');
+  await until(async () => /Para la próxima nómina/.test(await view(a)));
+  check(/Para la próxima nómina ?Se anotó cuando esta ya se había mandado: no está en lo aprobado.*Juan Peralta.*Anotado tarde/.test(await view(a)) && (await nom(a, 'q2')).frozen.totals.total === 46500, 'lo que otro teléfono agregó tarde no entra en lo aprobado: queda para la próxima, y se dice');
   const bad = JSON.parse(JSON.stringify(cloud('q2').data)); bad.updatedAt = new Date(Date.now() + 1000).toISOString(); const e = bad.frozen.per.find((x) => x.wid === 'pedro'); e.total += 10000; bad.frozen.totals.total += 10000; bad.frozen.totals.cash += 10000;
   docs.set('nominas/q2', { path: 'nominas/q2', deleted: false, updated_at: nowTs(), data: bad }); await syncNow(a);
   await until(async () => /Lo guardado no es igual a lo que se aprobó/.test(await view(a)));

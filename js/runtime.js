@@ -372,6 +372,7 @@
     for (const e of [...(b.hist || []), ...(a.hist || [])]) hist.set(e.at + '|' + e.what, e);
     const out = { ...hi, lines, gone, pays: both(a.pays, b.pays), cash: later(a.cash, b.cash) || null, rev: Math.max(a.rev || 0, b.rev || 0), updatedAt: later(a, b, 'updatedAt').updatedAt, hist: [...hist.values()].sort((x, y) => String(x.at).localeCompare(String(y.at))).slice(-200) };
     for (const k of ['signedFileId', 'signedFileType', 'signedThumbId', 'signedAt']) if (signed[k] !== undefined) out[k] = signed[k];
+    if (a.skip || b.skip) out.skip = both(a.skip, b.skip);
     return out;
   }
   async function putMerged(path, data) {

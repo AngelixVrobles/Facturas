@@ -424,6 +424,9 @@ body.locked .toast { top: calc(14px + env(safe-area-inset-top, 0px)); bottom: au
 @media (min-width: 960px) { .tabs .nav-keys { display: block; margin: auto 12px 6px; color: var(--muted); font-size: 12px; line-height: 1.6; } .tabs .nav-keys span { white-space: nowrap; } .tabs .nav-keys + .nav-only { margin-top: 0; } .tabs kbd { font: 600 11px var(--font-data); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--surface-2); color: var(--ink); } }
 /* En el teléfono, con todo al día, el indicador de la nube es solo la nube (así el título tiene más espacio). */
 @media (max-width: 420px) { .sync-chip.ok { padding: 6px 8px; } .sync-chip.ok span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+/* Y donde el título es largo, tampoco crece al subir o sin internet: la nube y un número (o la nube tachada). */
+.sync-chip b { display: none; font: 650 12.5px/1 var(--font-data); }
+@media (max-width: 420px) { .top.tight .sync-chip { padding: 6px 8px; } .top.tight .sync-chip span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } .top.tight .sync-chip b { display: inline; } }
 .top h1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
 .sheet:focus, .viewer:focus { outline: none; }
 /* Traslados de materiales entre obras */
@@ -892,6 +895,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { margin: 0 0 0 4px; paddi
 .ord-tbl tr.req-row .req-n { color: var(--muted); font: 12.5px var(--font-data); margin-left: 4px; }
 /* 1.41: la nómina. */
 .msg.hint > svg + span { flex: 1 1 0; min-width: 0; }
+#v-nominas .msg.hint, #nj-form .msg.hint { color: var(--ink); }
 .nsteps { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; counter-reset: s; }
 .nsteps li { counter-increment: s; border-top: 3px solid var(--line); padding-top: 7px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .nsteps li::before { content: counter(s) ". "; font-family: var(--font-data); }
@@ -921,13 +925,20 @@ input[type="date"]::-webkit-calendar-picker-indicator { margin: 0 0 0 4px; paddi
 .nl.bad .nl-mid small { color: var(--warn); }
 .nl.off b { color: var(--muted); }
 .nom-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.nom-list li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
+.nom-list li { display: flex; align-items: flex-start; gap: 8px 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
 .nom-list li:first-child { border-top: 0; }
 .nom-list li > svg, .nom-list .ck { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--pend); }
-.nom-list li > span { flex: 1 1 210px; min-width: 0; }
-.nom-list li > .btn { flex: none; margin-left: 28px; }
+.nom-list li > span { flex: 1 1 0; min-width: 0; }
+.nom-list li > .btn { flex: none; }
 .nom-list b.mono { white-space: nowrap; }
 .nom-errs li > svg { color: var(--warn); }
+.nom-pend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.nom-pend li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
+.nom-pend li:first-child { border-top: 0; }
+.nom-pend li > b:first-child { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.nom-pend li > span { grid-column: 1 / -1; color: var(--muted); overflow-wrap: anywhere; }
+.nom-pend li > div { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+.nom-pend li.off > b { color: var(--muted); font-weight: 600; text-decoration: line-through; }
 .nom-list.check li.ok > svg { color: var(--paid); }
 .nom-list.check li.ok > span { color: var(--muted); }
 .nom-list .ck { border: 2px solid var(--muted); border-radius: 50%; }
@@ -941,7 +952,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { margin: 0 0 0 4px; paddi
 .nd-v b.bad { color: var(--warn); }
 .nd-v small { display: block; color: var(--muted); font-size: 12.5px; }
 .nd-v small span { white-space: nowrap; }
-.nd-v i + span::before { content: "· "; }
+.nd-v i + span { margin-left: 5px; }
 .nd-v i { font-style: normal; font-weight: 600; color: var(--pend); }
 .nd-v i.down { color: var(--paid); }
 .nom-notes { margin: 0; padding: 10px 0 0 18px; border-top: 1px solid var(--line); font-size: 14px; }
@@ -1001,8 +1012,10 @@ input[type="date"]::-webkit-calendar-picker-indicator { margin: 0 0 0 4px; paddi
   #v-nominas .list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .nom-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
   .nom-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .nom-list li { flex-wrap: nowrap; }
-  .nom-list li > .btn { margin-left: 0; }
+  .nom-pend li { grid-template-columns: 200px minmax(0, 1fr) 130px minmax(170px, auto); align-items: center; }
+  .nom-pend .nl-amt { text-align: right; }
+  .nom-pend li > span, .nom-pend li > div { grid-column: auto; grid-row: 1; margin-top: 0; }
+  .nom-pend li > span { grid-column: 2; } .nom-pend li > .nl-amt { grid-column: 3; } .nom-pend li > div { grid-column: 4; }
   #v-nominas .nsteps, #v-nominas > .actions { max-width: 760px; }
   .nom-tbl { min-width: 980px; }
   .nom-tbl .w-aname { width: 196px; } .nom-tbl .w-adays { width: 58px; } .nom-tbl .w-npay { width: 104px; }

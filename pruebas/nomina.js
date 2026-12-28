@@ -189,6 +189,12 @@ const PEOPLE = [['juan', 'Juan Peralta', 'Ayudante', 1100], ['pedro', 'Pedro Alm
   // 123,200 de los días + 11,500 aparte + 8,000 fijo + 78,000 de maestros − 2,000 del adelanto
   check((await total()) === 'RD$218,700.00', 'el total completo: ' + (await total()));
   check(/efectivo RD\$176,700\.00 · transferencia o cheque RD\$42,000\.00/.test(await view()), 'separa lo que se paga en efectivo de lo que va por transferencia');
+  // Con esta todavía sin mandar, en la siguiente no se puede poner un trabajo de estos días.
+  const openNom = async (id) => { await go('nominas'); if (await page.$(V + '.nsteps')) await page.click('#back'); await page.click(V + `[data-act="nom-open"][data-id="${id}"]`); await page.waitForSelector(V + '.nsteps'); };
+  await page.click('#back'); await page.click(V + '[data-act="nom-new"][data-id="q2"]'); await page.waitForSelector(V + '.nsteps');
+  await fillJob({ w: 'juan', d: d1(13), what: 'Cargar bloques', qty: '1', price: 2500 });
+  check(/Ese día va en la Nómina 12, que todavía no se ha mandado/.test(await page.textContent('#nj-res')), 'un trabajo de la quincena anterior no entra en la siguiente mientras aquella no se haya mandado');
+  await esc(); await page.click(V + '[data-act="nom-del"]'); await page.click(V + '[data-act="nom-del-yes"]'); await until(async () => !(await nom('q2'))); await openNom('q1');
 
   /* ---------- 4. Mandarla, devolverla y aprobarla con firma ---------- */
   await page.click(V + '[data-act="nom-send"]'); await page.waitForSelector(V + '[data-act="nom-sign"]');
@@ -240,6 +246,17 @@ const PEOPLE = [['juan', 'Juan Peralta', 'Ayudante', 1100], ['pedro', 'Pedro Alm
   n = await nom();
   check(n.hash === code && !/no es igual/.test(await view()) && (await page.$$(V + `[data-act="nom-line"][data-id="${juan.id}"] .nl-ph img`)).length === 2, 'las fotos salen en la nómina (antes y después) y no cambian el código de control');
   check(/5 trabajos aparte que nadie ha visto terminados/.test(await warns()), 'el que ya se vio terminado no sale más para revisar');
+
+  // El último sábado, con la nómina ya aprobada, alguien hace otro trabajo: se anota ese día, con su foto, para la próxima.
+  await go('asistencia'); await page.waitForSelector('#v-asistencia [data-act="att-day"]'); await page.evaluate(() => [...document.querySelectorAll('#v-asistencia [data-act="att-day"]')].find((x) => x.dataset.k === '13').click());
+  await page.click('#v-asistencia [data-act="att-job"]'); await page.waitForSelector('#nj-form');
+  check(/La Nómina 12 ya se mandó: este trabajo queda anotado y sale para agregarlo en la próxima/.test(await sheetText()) && (await page.inputValue('#nj-day')) === d1(13), 'con la nómina ya aprobada, un trabajo nuevo de esos días queda anotado para la próxima');
+  await page.selectOption('#nj-wid', 'juan'); await page.fill('#nj-what', 'Cargar bloques'); await page.fill('#nj-place', 'Patio'); await page.fill('#nj-qty', '200 bloques'); await page.fill('#nj-by', 'Ing. Residente'); await page.fill('#nj-price', '2500');
+  await snap('#nj-seen [data-act="seen-photo"][data-k="end"]'); await page.waitForSelector('#nj-sb-end .preview img'); await saveJob();
+  check(/Cargar bloques.*RD\$1,400\.00 · para la próxima nómina/.test(clean(await page.textContent('#v-asistencia .att-jobs'))), 'y sale en ese día del pase de lista');
+  await openNom('q1'); t = await view();
+  const lateId = (await nom()).lines.find((l) => l.what === 'Cargar bloques').id;
+  check(/Para la próxima nómina Se anotó cuando esta ya se había mandado: no está en lo aprobado/.test(t.replace(/nóminaSe/, 'nómina Se')) && (await total()) === 'RD$218,700.00' && (await nom()).hash === code && !/no es igual/.test(t), 'lo aprobado no cambia: ni el total ni el código');
 
   /* ---------- 6. Los cobros ---------- */
   const openPay = async (pk) => { await page.click(V + `[data-act="nom-pay"][data-id="${pk}"]`); await page.waitForSelector('.nompay'); };
@@ -298,6 +315,7 @@ const PEOPLE = [['juan', 'Juan Peralta', 'Ayudante', 1100], ['pedro', 'Pedro Alm
   await page.click(V + `[data-act="nom-line"][data-id="${juan.id}"]`); await page.waitForSelector('#nj-form');
   check((await page.isDisabled('#nj-what')) && (await page.isDisabled('#nj-sb-end .seen')) && !(await page.$('#nj-form [data-act="seen-photo"]')) && !!(await page.$('#nj-sb-end .preview')), 'el trabajo se puede ver con sus fotos, pero no cambiar');
   await esc();
+  await page.click(V + `[data-act="nom-line"][data-id="${lateId}"]`); await page.waitForSelector('#nj-form'); check(await page.isDisabled('#nj-what'), 'lo que quedó para la próxima tampoco se cambia desde la cerrada'); await esc();
   await page.evaluate(async () => { await RT.importAll(window.respaldoViejo); });
   await wait(300);
   n = await nom();
@@ -329,21 +347,84 @@ print(json.dumps({ws.title: [[c.value for c in r] for r in ws.iter_rows()] for w
   // Juan 12, Pedro 10, Luis 11.5, Ramón 9, Wilkin 12, Manuel 10, Santo 11.5 = RD$123,100; más el fijo.
   check((await total()) === 'RD$131,100.00', 'la segunda, con su propio pase de lista: ' + (await total()));
   t = await view();
-  check(/Juan Peralta: Le faltó 1 día en la Nómina 12 \(el pase de lista se marcó después\)\. RD\$1,100\.00/.test(t), 'propone el día que se marcó después de aprobada la anterior');
-  check(/Wilkin Rosario: No cobró en la Nómina 12\. RD\$32,000\.00/.test(t), 'y lo que alguien no cobró');
-  while (await page.$(V + '[data-act="nom-pend"]')) { const k = (await page.$$(V + '[data-act="nom-pend"]')).length; await page.click(V + '[data-act="nom-pend"]'); await until(async () => (await page.$$(V + '[data-act="nom-pend"]')).length < k); }
-  check((await total()) === 'RD$164,200.00' && !/Quedó de antes/.test(await view()), 'se agregan con un toque, una sola vez: ' + (await total()));
-  check(/Qué cambió desde la Nómina 12/.test(await view()) && /Trabajos aparteRD\$0\.00/.test(await view()) && /Ya no están: .*Domingo Reyes/.test(await view()), 'y la compara con la anterior');
+  const pend = () => page.$$eval(V + '.nom-pend li', (xs) => xs.map((x) => [...x.children].slice(0, 3).map((c) => c.textContent.trim()).join(' | ')).join('\n'));
+  let q = await pend();
+  check(/^Juan Peralta \| RD\$1,100\.00 \| Le faltó 1 día en la Nómina 12 \(el pase de lista se marcó después\)$/m.test(q), 'propone el día que se marcó después de aprobada la anterior');
+  check(/^Wilkin Rosario \| RD\$32,000\.00 \| No cobró en la Nómina 12$/m.test(q), 'y lo que alguien no cobró');
+  check(/^Juan Peralta \| RD\$1,400\.00 \| Aparte, sábado .*: Cargar bloques, Patio\. Se anotó cuando la Nómina 12 ya se había mandado$/m.test(q), 'y el trabajo que se anotó tarde');
+  check(/Quedó de antes ?RD\$34,500\.00/.test(t), 'con lo que suma todo eso');
+  await page.click(V + `[data-act="nom-pend"][data-id="linea:q1:${lateId}"]`); await until(async () => (await nom('q2')).lines.some((l) => l.id === lateId));
+  n = await nom('q2'); const lateJob = n.lines.find((l) => l.id === lateId);
+  await until(async () => /es de la quincena anterior/.test(await warns()));
+  check(lateJob.t === 'aparte' && lateJob.day === d1(13) && (await hasFile(lateJob.seen.end.photoId)) > 1000 && /1 trabajo aparte es de la quincena anterior y no entró en la Nómina 12: Juan Peralta \(sábado .*\)/.test(await warns()), 'se agrega como trabajo aparte, con su foto, y avisa que es de la quincena anterior');
+  await until(async () => await page.$(V + '[data-act="nom-pend"]:not([data-id])')); await page.click(V + '[data-act="nom-pend"]:not([data-id])'); await until(async () => !(await page.$(V + '[data-act="nom-pend"]')));
+  // 131,100 + 1,100 del día + 32,000 de Wilkin + 1,400 del trabajo
+  check((await total()) === 'RD$165,600.00' && !/Quedó de antes/.test(await view()), '«Agregar todo» pone lo demás, una sola vez: ' + (await total()));
+  await openNom('q1'); check(!/Para la próxima nómina/.test(await view()), 'y en la anterior ya no sale como pendiente'); await openNom('q2');
+
+  // Trabajos de la quincena anterior, escritos directamente en esta.
+  await fillJob({ w: 'santo', d: d1(-1), what: 'Andamio', place: 'Fachada sur', qty: '1 torre', amount: 3000, rep: true });
+  check(/Ese día no es de esta quincena/.test(await page.textContent('#nj-res')), 'un día de más atrás no entra');
+  await page.fill('#nj-day', d1(13)); await page.click('[data-act="nj-more"]'); await page.fill('#nj-to', plus(Q2, 1));
+  check(/Esos días son de dos quincenas: anótalo en dos partes/.test(await page.textContent('#nj-res')), 'ni un trabajo a caballo entre dos quincenas');
+  await page.fill('#nj-to', ''); check(/Se le paga RD\$3,000\.00 en lugar de su día normal\. Si ese día ya se le pagó, sale en «Quedó de antes» para descontárselo\. Es de la quincena anterior/.test(clean(await page.textContent('#nj-res'))), 'uno que quita el día normal: el día ya pagado se descuenta aparte');
+  await saveJob(); await until(async () => /Se le pagó de más 1 día/.test(await pend()));
+  check((await pend()) === 'Santo Encarnación | -RD$1,100.00 | Se le pagó de más 1 día en la Nómina 12 (va como trabajo aparte)', 'y propone descontar ese día, que ya se le había pagado');
+  await page.click(V + '[data-act="nom-pend"]'); await until(async () => !(await page.$(V + '[data-act="nom-pend"]')));
+  check((await total()) === 'RD$167,500.00', 'el total: ' + (await total()));
+  const drop = async (id, k) => { await page.click(V + `[data-act="nom-line"][data-id="${id}"]`); await page.waitForSelector(k); await page.click('[data-act="nom-line-del"]'); await page.click('[data-act="nom-line-del"]'); await closed(); await wait(); };
+  // Si se quita ese trabajo, el descuento también se deshace: que a nadie le falte un día.
+  await drop((await nom('q2')).lines.find((l) => l.wid === 'santo' && l.t === 'aparte').id, '#nj-form'); await until(async () => /Se deshace/.test(await pend()));
+  check((await pend()) === 'Santo Encarnación | RD$1,100.00 | Se deshace el ajuste de 1 día de la Nómina 12: quedó como estaba', 'si después se quita el trabajo, propone devolverle el día');
+  // «No va»: con dos toques; queda anotado, no se propone más y se puede volver a poner.
+  await page.click(V + '[data-act="nom-skip"]'); check(!Object.keys((await nom('q2')).skip || {}).length, '«No va» pide dos toques');
+  await page.click(V + '[data-act="nom-skip"]'); await until(async () => !!(await page.$(V + '[data-act="nom-unskip"]')));
+  check((await page.$$(V + '[data-act="nom-pend"]')).length === 0 && /No va\. Se deshace el ajuste/.test(await pend()) && /Dijo que no va, de lo que quedó de antes: Santo Encarnación, RD\$1,100\.00/.test((await nom('q2')).hist.map((h) => h.what).join('\n')), 'y queda anotado en el historial');
+  await page.click(V + '[data-act="nom-send"]'); await page.waitForSelector(V + '[data-act="nom-sign"]');
+  check(/Quedó de antes, pero se dijo que no va: Santo Encarnación \(RD\$1,100\.00: Se deshace/.test(await warns()), 'quien aprueba ve lo que se dejó fuera');
+  await page.click(V + '[data-act="nom-reopen"]'); await page.waitForSelector(V + '[data-act="nom-unskip"]'); await page.click(V + '[data-act="nom-unskip"]'); await until(async () => !!(await page.$(V + '[data-act="nom-pend"]')));
+  check(/^Santo Encarnación \| RD\$1,100\.00 \| Se deshace/.test(await pend()), 'y se puede volver a poner');
+  await fillJob({ w: 'santo', d: d1(13), what: 'Andamio', place: 'Fachada sur', qty: '1 torre', amount: 3000, rep: true }); await saveJob(); await until(async () => !(await page.$(V + '[data-act="nom-pend"]')));
+  check((await total()) === 'RD$167,500.00', 'con el trabajo otra vez, el día ya estaba descontado: no se descuenta dos veces');
+  await fillJob({ w: 'luis', d: d1(5), what: 'Limpieza', place: 'Sótano', qty: '1', amount: 500 }); await saveJob();
+  check(/Luis Féliz ya tiene un trabajo aparte de esos días en la Nómina 12 \(Andamio de metal, RD\$5,000\.00\): revisa que no sea el mismo/.test(await warns()), 'avisa si en esos días ya se le pagó otro trabajo');
+  await drop((await nom('q2')).lines.find((l) => l.wid === 'luis').id, '#nj-form');
+
+  // Si después de aprobada cambia la marca de un día con completivo, se proponen las dos cosas: el día y el completivo.
+  const mark = (id, w, k, m) => page.evaluate(async ([i, w1, k1, m1]) => { const d = RT.db.doc('asistencia/' + i), x = JSON.parse(JSON.stringify((await d.get()).data())); x.marks[w1][k1] = m1; await d.update({ marks: x.marks }); }, [id, w, k, m]);
+  await mark('q1', 'juan', 2, { e: 'x' }); await until(async () => /Cambió su trabajo aparte/.test(await pend())); q = await pend();
+  check(/^Juan Peralta \| -RD\$1,100\.00 \| Se le pagó de más 1 día en la Nómina 12 \(el pase de lista se marcó después\)$/m.test(q) && /^Juan Peralta \| -RD\$1,400\.00 \| Cambió su trabajo aparte de la Nómina 12, martes .* \(el pase de lista dice que no vino\)$/m.test(q), 'si después resulta que ese día no vino, propone descontar el día y el completivo');
+  await page.click(V + '[data-act="nom-send"]'); await page.waitForSelector(V + '[data-act="nom-sign"]');
+  check(/Quedó de antes y no está en esta nómina: Juan Peralta \(-RD\$1,100\.00\) y Juan Peralta \(-RD\$1,400\.00\)/.test(await warns()), 'y si se manda sin agregarlo, quien aprueba lo ve');
+  await page.click(V + '[data-act="nom-reopen"]'); await page.waitForSelector(V + '[data-act="nom-send"]'); await mark('q1', 'juan', 2, { e: 'ok', p: 'ok', s: 'ok' }); await until(async () => !(await page.$(V + '[data-act="nom-pend"]')));
+
+  // Si cambian lo acordado con un maestro (o lo que se le había pagado), se dice.
+  const agree = (agreed, before) => page.evaluate(async ([a, b]) => { const d = RT.db.doc('workers/domingo'), j = JSON.parse(JSON.stringify((await d.get()).data().jobs)); Object.assign(j[0], { agreed: a, before: b }); await d.update({ jobs: j }); }, [agreed, before]);
+  await adv({ w: 'domingo', pct: 45, gross: 6000 }); await page.click('#na-form button[type=submit]'); await closed(); await wait();
+  // Otro avance del mismo trabajo, puesto a la vez en otro teléfono (en uno solo no se puede).
+  await page.evaluate(async () => { const d = RT.db.doc('nominas/q2'), n = JSON.parse(JSON.stringify((await d.get()).data())), l = n.lines.find((x) => x.t === 'maestro'); await d.update({ lines: [...n.lines, { ...l, id: 'otro', gross: 4000 }] }); }); await until(async () => (await page.$$(V + '[data-act="nom-line"][data-id="otro"]')).length === 1);
+  check(!/lo acordado|se le había pagado/.test(await view()), 'dos avances del mismo trabajo no se toman por un cambio');
+  await agree(900000, 330000); await wait(); t = await view();
+  check(/Subió lo acordado: Domingo Reyes, Varilla de los 4 niveles: RD\$850,000\.00 → RD\$900,000\.00/.test(t) && /Cambió lo que se le había pagado: Domingo Reyes, Varilla de los 4 niveles: RD\$380,000\.00 → RD\$370,000\.00/.test(t), 'si subieron lo acordado con un maestro o cambiaron lo que se le había pagado, sale en lo que cambió');
+  for (const l of (await nom('q2')).lines.filter((x) => x.t === 'maestro')) await drop(l.id, '#na-form'); await agree(850000, 340000); await wait();
+
+  // Dos teléfonos sin señal pueden poner lo mismo en dos nóminas y mandar las dos: se avisa en las dos.
+  await page.click(V + '[data-act="nom-send"]'); await page.waitForSelector(V + '[data-act="nom-sign"]');
+  await page.evaluate(async () => { const n = JSON.parse(JSON.stringify((await RT.db.doc('nominas/q2').get()).data())); await RT.db.doc('nominas/otra').set({ ...n, number: 99, sheetId: 'otra', projectId: 'otra' }); }); await until(async () => /no se pague dos veces/.test(await warns()));
+  check(/Esto está también en la Nómina 99, que no se pague dos veces: Wilkin Rosario, RD\$32,000\.00/.test(await warns()), 'si lo mismo está en dos nóminas mandadas, avisa');
+  await page.evaluate(() => RT.db.doc('nominas/otra').delete()); await until(async () => !/no se pague dos veces/.test(await warns()));
+  await page.click(V + '[data-act="nom-reopen"]'); await page.waitForSelector(V + '[data-act="nom-send"]');
+  check(/Qué cambió desde la Nómina 12/.test(await view()) && /Trabajos aparteRD\$4,400\.00/.test(await view()) && /Ya no están: .*Domingo Reyes/.test(await view()), 'y la compara con la anterior');
   await go('proyectos'); await page.waitForSelector('#v-proyectos .list, #v-proyectos [data-act="open-project"], #v-proyectos button'); await wait(150);
-  // 218,700 + 164,200 − 32,000 que ya se había contado en la 12.
-  check(/35 % del presupuesto \(RD\$350,900\.00 de RD\$1,000,000\.00\)/.test(clean(await page.textContent('#v-proyectos'))), 'las dos entran en lo gastado de la obra, sin contar dos veces lo que no se cobró');
+  // 218,700 + 167,500 − 32,000 que ya se había contado en la 12.
+  check(/35 % del presupuesto \(RD\$354,200\.00 de RD\$1,000,000\.00\)/.test(clean(await page.textContent('#v-proyectos'))), 'las dos entran en lo gastado de la obra, sin contar dos veces lo que no se cobró');
 
   /* ---------- 11. Borrar, recuperar y no mover las fechas ---------- */
   await go('nominas'); if (await page.$(V + '[data-act="nom-open"][data-id="q2"]')) await page.click(V + '[data-act="nom-open"][data-id="q2"]'); await page.waitForSelector(V + '[data-act="nom-del"]');
   await page.click(V + '[data-act="nom-del"]'); await page.click(V + '[data-act="nom-del-yes"]'); await until(async () => !(await nom('q2')));
   check(!(await nom('q2')) && /Nómina movida a la papelera/.test(await toast()), 'una nómina sin aprobar se puede borrar y va a la papelera');
   await page.click('#toast button'); await until(async () => !!(await nom('q2')));
-  check((await nom('q2')).lines.length === 3, '«Deshacer» la trae de vuelta completa');
+  check((await nom('q2')).lines.length === 6, '«Deshacer» la trae de vuelta completa');
   await go('proyectos'); await wait(150); await page.click('#v-proyectos :is([data-id="palmas"])'); await page.waitForSelector('[data-act="proj-del"]'); await page.click('[data-act="proj-del"]');
   check(/Este proyecto tiene 2 nóminas: no se puede eliminar/.test(clean(await page.textContent('#proj-del-box'))) && !(await page.$('[data-act="proj-del-yes"]')), 'una obra con nóminas no se puede eliminar');
   await esc();

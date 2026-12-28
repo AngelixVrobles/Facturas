@@ -10,7 +10,7 @@ const LIB = {
   qrgen: 'js/qr.js',
 };
 const PDF_CREATOR = 'Facturas de Proyectos';
-const APP_VERSION = '1.40.3';
+const APP_VERSION = '1.41.0';
 const SVG = (d) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
   lock: SVG('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>'),
@@ -1098,6 +1098,8 @@ function renderAll() {
   if (!nom && S.nominaId && S.got.nominas) nomLeave(); // se borró (aquí o en otro aparato)
   $('#back').hidden = !pay && !nom;
   $('#back').setAttribute('aria-label', nom ? 'Volver a las nóminas' : 'Volver a pagos');
+  // Donde el título es largo, la nube dice lo mismo en pequeño: si no, el título se parte en dos y la pantalla brinca con cada marca.
+  $('.top').classList.toggle('tight', !!pay || !!nom || S.tab === 'asistencia');
   $('#title').textContent = pay ? (pay.name || 'Pago') : nom ? nomNo(nom) : { facturas: 'Facturas', conduces: 'Conduces', ordenes: 'Órdenes', pagos: 'Pagos', asistencia: 'Pase de lista', nominas: 'Nómina', proyectos: 'Proyectos', traslados: 'Traslados' }[S.tab];
   renderBanner(D);
   if (S.tab === 'facturas') renderFacturas(D);
@@ -5473,28 +5475,68 @@ function nomLineText(l) {
   if (l.t === 'fijo') return 'Pago fijo' + (l.note ? ': ' + l.note : '');
   return l.why || 'Ajuste';
 }
-// Todo lo que lleva la nómina, calculado del pase de lista y de sus líneas.
-function nomCalc(n, fresh) {
-  const sh = fresh || nomSheet(n), R = attRules(), len = sh ? attLen(sh) : 0;
-  const people = [], by = new Map(), idle = [];
+// Los días de cada persona en una quincena, y lo que vale cada marca.
+function nomDaysOf(sh, marks, R, payOf) {
+  const q = { people: [], by: new Map(), idle: [], used: new Map() }, len = sh ? attLen(sh) : 0;
   for (const w of sh ? attSheetWorkers(sh) : []) {
-    const ms = (fresh ? fresh.marks : attMarks(sh)) || {}, mine = ms[w.id] || {};
-    const p = { wid: w.id, name: w.name || 'Sin nombre', role: w.role || '', pay: isNum(w.pay) ? w.pay : null, v: [], m: [], rep: {}, late: 0, absent: 0, noExit: 0 };
+    const mine = marks[w.id] || {}, pay = payOf ? payOf(w) : w.pay;
+    const p = { wid: w.id, name: w.name || 'Sin nombre', role: w.role || '', pay: isNum(pay) ? pay : null, v: [], m: [], rep: {}, late: 0, absent: 0, noExit: 0 };
     for (let k = 0; k < len; k++) {
       const m = mine[k] && mine[k].e ? mine[k] : null;
       p.v.push(m ? attDayValue(m, R, attDow(sh, k), attHalf(sh, k)) : null);
-      p.m.push(m ? [m.e, m.p || '', m.s || ''].join('/') : '');
+      p.m.push(markKey(m));
       if (!m) continue;
       if (m.e === 't') p.late++;
       if (m.e === 'x') p.absent++; else if (!m.s) p.noExit++;
     }
-    if (p.v.some((x) => x !== null)) { people.push(p); by.set(w.id, p); } else idle.push(w.name || 'Sin nombre');
+    if (p.v.some((x) => x !== null)) { q.people.push(p); q.by.set(w.id, p); } else q.idle.push(p.name);
   }
-  const used = new Map();
+  return q;
+}
+const markKey = (m) => (m && m.e ? [m.e, m.p || '', m.s || ''].join('/') : '');
+const addUp = (o) => Object.values(o).reduce((t, x) => t + (x || 0), 0);
+// Los días que se le pagan: los del pase de lista menos los que van como trabajo aparte.
+const nomNet = (p) => round2(addUp(p.v) - addUp(p.rep));
+
+// Trabajos aparte que llegan tarde: si se paga antes de que termine la quincena, los de los últimos días van en la nómina
+// siguiente, pero el día se sigue mirando en el pase de lista de aquella quincena.
+const lineEnd = (l) => (l.to > l.day ? l.to : l.day);
+const inSheet = (sh, l) => l.t === 'aparte' && l.day >= sh.start && l.day <= attEnd(sh);
+const prevSheet = (sh) => attSheetsOf(sh.projectId).find((a) => a.start < sh.start) || null;
+const sheetBefore = (sh, day) => attSheetsOf(sh.projectId).find((a) => a.start < sh.start && day >= a.start && day <= attEnd(a)) || null;
+// Una quincena que ya se mandó, mirada otra vez: con las marcas de ahora, pero con el pago por día y las reglas de cuando se
+// mandó, y con los trabajos de esos días que estén en cualquier nómina, menos en la que se está haciendo (`cur`).
+function nomReplay(sh, cur) {
+  const b = nomOfSheet(sh.id), fz = b && b.id !== cur.id && nomSt(b) !== 'armando' ? b.frozen : null, was = new Map((fz ? fz.people : []).map((p) => [p.wid, p]));
+  const q = nomDaysOf(sh, attMarks(sh), (fz && fz.rules) || attRules(), (w) => (was.has(w.id) ? was.get(w.id).pay : w.pay));
+  q.run = (l) => { const x = { ...l, err: '' }; nomCalcJob(x, q.by.get(l.wid) || null, sh, q.used); return x; };
+  q.jobs = new Map();
+  if (fz) { const pos = new Map((b.lines || []).map((l, k) => [l.id, k])), at = (l) => (pos.has(l.id) ? pos.get(l.id) : 1e6); for (const l of fz.lines.filter((x) => inSheet(sh, x)).sort((x, y) => at(x) - at(y))) q.jobs.set(l.id, q.run(l)); }
+  for (const o of nominasOf(sh.projectId)) if (o.id !== cur.id && o.sheetId !== sh.id) for (const l of (nomSt(o) !== 'armando' && o.frozen ? o.frozen.lines : o.lines) || []) if (inSheet(sh, l)) q.run(l);
+  return q;
+}
+// La misma línea en otra nómina que ya se mandó: no se paga dos veces.
+const nomTwin = (n, l) => (l.t === 'fijo' ? null : S.nominas.find((o) => o.id !== n.id && nomSt(o) !== 'armando' && o.frozen && o.frozen.lines.some((y) => y.id === l.id)) || null);
+// Todo lo que lleva la nómina, calculado del pase de lista y de sus líneas.
+function nomCalc(n, fresh) {
+  const sh = fresh || nomSheet(n), R = attRules(), len = sh ? attLen(sh) : 0;
+  const { people, by, idle, used } = nomDaysOf(sh, (sh && (fresh ? fresh.marks : attMarks(sh))) || {}, R), past = new Map();
+  const job = (x) => {
+    const old = sh && ymd(x.day) && x.day < sh.start ? sheetBefore(sh, x.day) : null, b = old && nomOfSheet(old.id);
+    if (!old) { nomCalcJob(x, by.get(x.wid) || null, sh, used); return; }
+    x.late = true;
+    if (lineEnd(x) > attEnd(old)) { x.err = 'esos días son de dos quincenas: anótalo en dos partes'; return; }
+    if (b && nomSt(b) === 'armando') { x.err = `ese día va en la ${nomNo(b)}, que todavía no se ha mandado`; return; }
+    if (!past.has(old.id)) past.set(old.id, nomReplay(old, n));
+    const q = past.get(old.id);
+    nomCalcJob(x, q.by.get(x.wid) || null, old, q.used);
+  };
   const lines = (n.lines || []).map((l) => {
     const w = wById(l.wid), x = { ...l, name: (w && w.name) || l.name || 'Sin nombre', role: (w && w.role) || '', err: '' };
     delete x.seen; // lo que se vio en la obra se sigue anotando después de aprobada: no es parte de lo aprobado
-    if (l.t === 'aparte') nomCalcJob(x, by.get(l.wid) || null, sh, used);
+    const twice = nomTwin(n, l);
+    if (twice) x.err = `ya va en la ${nomNo(twice)}`;
+    else if (l.t === 'aparte') job(x);
     else if (l.t === 'maestro') {
       const j = wJob(w, l.job);
       x.gross = isNum(l.gross) ? l.gross : 0; x.ret = isNum(l.ret) ? l.ret : 0;
@@ -5516,7 +5558,7 @@ function nomCalc(n, fresh) {
     e.total = round2(e.total + item.amount);
   };
   for (const p of people) {
-    p.days = round2(p.v.reduce((t, x) => t + (x || 0), 0) - Object.values(p.rep).reduce((t, x) => t + x, 0));
+    p.days = nomNet(p);
     p.amount = isNum(p.pay) ? round2(p.days * p.pay) : 0;
     if (p.days > 0) add(p, '', { t: 'dias', label: `${nomDays(p.days)} × ${money(p.pay)}`, amount: p.amount });
   }
@@ -5544,11 +5586,19 @@ function nomCheck(n, v) {
   if (today < v.to) W('fin', `La quincena termina el ${nomDay(v.to)}. Los días que falten por marcar no entran en esta nómina: pasan a la próxima.`);
   const open = v.people.filter((p) => p.noExit);
   if (open.length) W('salida', `${plural(open.reduce((t, p) => t + p.noExit, 0), 'día tiene', 'días tienen')} la entrada marcada pero no la salida (${listY(open.map((p) => p.name))}): cuentan completos.`, ['nom-att', 'Marcarla']);
+  const markAt = (l, day) => { const o = l.late ? sheetBefore(sh, l.day) : null; return o ? markKey((attMarks(o)[l.wid] || {})[attIdxOf(o, day)]) : (v.people.find((x) => x.wid === l.wid) || { m: [] }).m[attIdxOf({ start: v.from }, day)] || ''; };
+  // Los que llegan tarde se dicen siempre, y más si aquella nómina ya le pagó otro trabajo en esos días.
+  const tarde = v.lines.filter((l) => l.late && !l.err), from = (l) => nomOfSheet(sheetBefore(sh, l.day).id), one = tarde.length && tarde.every((l) => from(l) === from(tarde[0])) ? from(tarde[0]) : null;
+  if (tarde.length) W('tarde', `${plural(tarde.length, 'trabajo aparte es', 'trabajos aparte son')} de la quincena anterior${one ? ` y no ${tarde.length === 1 ? 'entró' : 'entraron'} en la ${nomNo(one)}` : ''}: ${listY(tarde.map((l) => `${l.name} (${nomDates(l)})`))}.`, ['nom-line', 'Ver', tarde[0].id]);
+  for (const l of tarde) {
+    const b = from(l), twin = b && b.frozen ? b.frozen.lines.find((x) => x.t === 'aparte' && x.wid === l.wid && x.day <= lineEnd(l) && lineEnd(x) >= l.day) : null;
+    if (twin) W('doble', `${l.name} ya tiene un trabajo aparte de esos días en la ${nomNo(b)} (${twin.what}, ${money(twin.amount)}): revisa que no sea el mismo.`, ['nom-line', 'Ver', l.id]);
+  }
   // Lo que dice el pase de lista contra los trabajos que se pagan además del día (los demás salen del mismo día marcado).
   for (const l of v.lines) if (l.t === 'aparte' && l.way === 'monto' && !l.replaces && !l.err) {
-    const p = v.people.find((x) => x.wid === l.wid), after = l.time === 'fuera', bad = [], extra = [];
-    for (let k = attIdxOf({ start: v.from }, l.day), z = ymd(l.to) && l.to > l.day ? attIdxOf({ start: v.from }, l.to) : k; k <= z; k++) {
-      const [e, , s] = String((p && p.m[k]) || '').split('/'), d = nomDay(addDays(v.from, k));
+    const after = l.time === 'fuera', bad = [], extra = [];
+    for (let day = l.day; day <= lineEnd(l); day = addDays(day, 1)) {
+      const [e, , s] = markAt(l, day).split('/'), d = nomDay(day);
       if (!e) bad.push(`no está marcado el ${d}`); else if (e === 'x') bad.push(`no vino el ${d}`); else if (after && (s === 'x' || s === 'c')) bad.push(`se fue antes el ${d}`); else if (after && s === 'cc') extra.push(d);
     }
     if (bad.length) W('fuera', `${l.name} cobra un trabajo ${after ? 'después de la salida' : 'además de su día'}, pero el pase de lista dice que ${listY(bad)}.`, ['nom-line', 'Ver', l.id]);
@@ -5583,14 +5633,22 @@ function nomCheck(n, v) {
   for (const l of v.lines) if (l.t === 'fijo' && !l.err) { const w = wById(l.wid), f = w && w.fixed > 0 ? w.fixed : null; if (f !== l.amount) W('fijo', `${l.name}: aquí se le ponen ${money(l.amount)} de pago fijo${l.note ? ` (${l.note})` : ''} y lo acordado es ${f ? money(f) : 'nada: no tiene pago fijo en su ficha'}.`, ['nom-line', 'Ver', l.id]); }
   for (const w of fixedPeople(n.projectId)) if (w.fixed > 0 && !v.lines.some((l) => l.t === 'fijo' && l.wid === w.id)) W('fijo', `${w.name} tiene un pago fijo de ${money(w.fixed)}${fixedWhy(w) ? ` (${fixedWhy(w)})` : ''} y no está en esta nómina.`, ['nom-add-fijo', 'Agregarlo']);
   if (v.idle.length) W('sinmarcas', `En la lista, pero sin ningún día marcado: ${listY(v.idle)}.`);
+  const rest = nomPending(n);
+  if (rest.length) W('resto', `Quedó de antes y no está en esta nómina: ${listY(rest.map((x) => `${x.name} (${money(x.amount)})`), 5)}.`);
+  const no = nomSkips(n);
+  if (no.length) W('nova', `Quedó de antes, pero se dijo que no va: ${listY(no.map((x) => `${x.name} (${money(x.amount)}: ${x.why})`), 5)}.`);
   return { errs, warns };
 }
 // Los trabajos aparte que nadie ha ido a ver terminados (se puede anotar hasta que la nómina se cierre).
 const nomSeen = (n, id) => { const s = ((n.lines || []).find((l) => l.id === id) || {}).seen || {}, on = (k) => (s[k] && !s[k].off ? s[k] : null); return { start: on('start'), end: on('end') }; };
 const nomUnseen = (n, v) => v.lines.filter((l) => l.t === 'aparte' && !l.err && !nomSeen(n, l.id).end);
 const nomWarns = (n, v) => {
-  const base = nomSt(n) === 'armando' ? nomCheck(n, v).warns : v.warns || [], un = nomUnseen(n, v);
-  return un.length ? [{ k: 'visto', text: `${plural(un.length, 'trabajo aparte', 'trabajos aparte')} que nadie ha visto ${un.length === 1 ? 'terminado' : 'terminados'}: ${listY(un.map((l) => `${l.name}, ${l.what}`), 3)}.`, go: ['nom-line', 'Ver', un[0].id] }, ...base] : base;
+  // Mientras se arma, lo que quedó de antes tiene su propio cuadro, con los botones para agregarlo o decir que no va.
+  const arm = nomSt(n) === 'armando', base = arm ? nomCheck(n, v).warns.filter((x) => x.k !== 'resto' && x.k !== 'nova') : v.warns || [], un = nomUnseen(n, v), out = [];
+  if (un.length) out.push({ k: 'visto', text: `${plural(un.length, 'trabajo aparte', 'trabajos aparte')} que nadie ha visto ${un.length === 1 ? 'terminado' : 'terminados'}: ${listY(un.map((l) => `${l.name}, ${l.what}`), 3)}.`, go: ['nom-line', 'Ver', un[0].id] });
+  // Dos teléfonos sin señal pueden poner lo mismo en dos nóminas: se dice, aunque ya estén mandadas.
+  if (!arm) for (const l of v.lines) { const o = nomTwin(n, l); if (o) out.push({ k: 'dos', text: `Esto está también en la ${nomNo(o)}, que no se pague dos veces: ${l.name}, ${money(l.amount)}. ${nomLineText(l)}.` }); }
+  return [...out, ...base];
 };
 
 // Al restaurar un respaldo, lo cerrado no vuelve atrás.
@@ -5612,8 +5670,8 @@ const nomIntact = (n) => !!n.frozen && !!n.hash && nomHash(n, n.frozen) === n.ha
 
 /* ---------- nómina: comparar con la anterior ---------- */
 function nomPrev(n, v) { return nominasOf(n.projectId).find((x) => x.id !== n.id && String(nomFrom(x)) < v.from) || null; }
-function nomDiff(v, b) {
-  const T = v.totals, P = b.totals, rows = [['Total', P.total, T.total, 'm'], ['Días trabajados', P.days, T.days, 'd'], ['Días del pase de lista', P.dias, T.dias, 'm'], ['Trabajos aparte', P.aparte, T.aparte, 'm'], ['Pagos fijos', P.fijo, T.fijo, 'm'], ['Avances a maestros', P.maestro, T.maestro, 'm'], ['Ajustes', P.ajuste, T.ajuste, 'm']].filter((r, k) => k < 2 || r[1] || r[2]);
+function nomDiff(v, prev) {
+  const b = nomView(prev), T = v.totals, P = b.totals, rows = [['Total', P.total, T.total, 'm'], ['Días trabajados', P.days, T.days, 'd'], ['Días del pase de lista', P.dias, T.dias, 'm'], ['Trabajos aparte', P.aparte, T.aparte, 'm'], ['Pagos fijos', P.fijo, T.fijo, 'm'], ['Avances a maestros', P.maestro, T.maestro, 'm'], ['Ajustes', P.ajuste, T.ajuste, 'm']].filter((r, k) => k < 2 || r[1] || r[2]);
   const has = (x, wid) => x.per.some((e) => e.wid === wid), notes = [];
   const names = (x, y) => uniqList(x.per.filter((e) => !has(y, e.wid)).map((e) => e.name));
   const nuevos = names(v, b), fuera = names(b, v);
@@ -5621,35 +5679,73 @@ function nomDiff(v, b) {
   if (fuera.length) notes.push([fuera.length === 1 ? 'Ya no está' : 'Ya no están', listY(fuera, 8)]);
   for (const p of v.people) { const q = b.people.find((x) => x.wid === p.wid); if (q && isNum(q.pay) && isNum(p.pay) && q.pay !== p.pay) notes.push([p.pay > q.pay ? 'Subió el pago por día' : 'Bajó el pago por día', `${p.name}: ${money(q.pay)} → ${money(p.pay)}`]); }
   for (const l of v.lines) if (l.t === 'fijo') { const q = b.lines.find((x) => x.t === 'fijo' && x.wid === l.wid); if (q && q.amount !== l.amount) notes.push([l.amount > q.amount ? 'Subió el pago fijo' : 'Bajó el pago fijo', `${l.name}: ${money(q.amount)} → ${money(l.amount)}`]); }
+  // De cada maestro: si lo acordado no es lo de su último avance, o si la cuenta de lo pagado no sigue desde donde iba.
+  const last = nominasOf(prev.projectId).filter((x) => String(nomFrom(x)) <= String(nomFrom(prev))).flatMap((x) => nomView(x).lines), same = (x, l) => x.t === 'maestro' && x.wid === l.wid && x.job === l.job;
+  for (const l of v.lines) if (l.t === 'maestro' && l.acc && v.lines.find((x) => same(x, l)) === l) {
+    const q = last.find((x) => same(x, l) && x.acc), a = q && q.acc.agreed, z = l.acc.agreed;
+    if (!q) continue;
+    if (a !== z) notes.push([!isNum(a) ? 'Se escribió lo acordado' : !isNum(z) ? 'Se quitó lo acordado' : z > a ? 'Subió lo acordado' : 'Bajó lo acordado', `${l.name}, ${l.what}: ${isNum(a) ? money(a) : 'sin precio'} → ${isNum(z) ? money(z) : 'sin precio'}`]);
+    const had = round2(l.acc.paid - v.lines.filter((x) => same(x, l)).reduce((t, x) => t + (x.gross || 0), 0));
+    if (Math.abs(had - q.acc.paid) > 0.005) notes.push(['Cambió lo que se le había pagado', `${l.name}, ${l.what}: ${money(q.acc.paid)} → ${money(had)}`]);
+  }
   return { rows, notes };
 }
 
 /* ---------- nómina: lo que quedó de las anteriores ---------- */
-// Lo que cambió en el pase de lista después de aprobada una nómina, y lo que alguien no cobró. Se propone una sola vez:
-// cada ajuste guarda de dónde salió (ref).
-function nomPending(n, v) {
-  const out = [], all = nominasOf(n.projectId), before = all.filter((x) => x.id !== n.id && x.frozen && nomSt(x) !== 'aprobar' && String(nomFrom(x)) < v.from);
-  const refs = all.flatMap((x) => (x.lines || []).filter((l) => l.t === 'ajuste' && l.ref).map((l) => l.ref));
-  before.slice(0, 2).forEach((b) => {
-    const sh = nomSheet(b);
-    if (!sh) return;
-    const R = b.frozen.rules || attRules(), marks = attMarks(sh);
+// Lo que se anotó cuando la nómina ya estaba mandada (un trabajo de los últimos días, o algo de otro teléfono): no está en lo
+// aprobado. La próxima lo propone y, cuando lo toma, lo guarda con el mismo nombre: aquí deja de salir.
+const nomLeft = (b) => (nomSt(b) !== 'armando' && b.frozen ? (b.lines || []).filter((l) => l.t !== 'fijo' && !b.frozen.lines.some((x) => x.id === l.id) && !S.nominas.some((o) => o.id !== b.id && (o.lines || []).some((x) => x.id === l.id))) : []);
+const nomLeftCalc = (b) => { const ids = nomLeft(b).map((l) => l.id); return ids.length ? nomCalc({ ...b, status: 'armando' }).lines.filter((l) => ids.includes(l.id)) : []; };
+// Lo que cambió en el pase de lista después de aprobada una nómina, lo que se anotó tarde y lo que alguien no cobró. Se propone
+// una sola vez: cada ajuste guarda de dónde salió (ref).
+function nomPending(n) {
+  const out = [], all = nominasOf(n.projectId), before = all.filter((x) => x.id !== n.id && x.frozen && nomSt(x) !== 'aprobar' && String(nomFrom(x)) < String(nomFrom(n)));
+  const refs = all.flatMap((x) => (x.lines || []).filter((l) => l.t === 'ajuste' && l.ref).map((l) => l.ref)), done = (t, b, k, id, f) => round2(refs.filter((x) => x.t === t && x.nid === b.id && x[k] === id).reduce((z, x) => z + (x[f] || 0), 0));
+  for (const b of before.slice(0, 2)) {
+    const sh = nomSheet(b), fz = b.frozen;
+    if (!sh) continue;
+    const q = nomReplay(sh, n), was = (wid) => fz.people.find((p) => p.wid === wid), eq = (wid, i = 0, j = 99) => { const x = was(wid), z = q.by.get(wid); return !!x && !!z && x.v.every((y, k) => k < i || k > j || y === z.v[k]); };
+    for (const l of n.lines || []) if (inSheet(sh, l)) q.run(l);
     for (const w of attSheetWorkers(sh)) {
-      const p = b.frozen.people.find((x) => x.wid === w.id), was = p ? round2(p.v.reduce((t, x) => t + (x || 0), 0)) : 0;
-      let now = 0;
-      for (let k = 0; k < attLen(sh); k++) now = round2(now + (attDayValue((marks[w.id] || {})[k], R, attDow(sh, k), attHalf(sh, k)) || 0));
-      const done = round2(refs.filter((r) => r.t === 'dias' && r.nid === b.id && r.wid === w.id).reduce((t, r) => t + (r.d || 0), 0));
-      const d = round2(now - was - done), pay = p && isNum(p.pay) ? p.pay : isNum(w.pay) ? w.pay : null;
+      const p = was(w.id), z = q.by.get(w.id), swap = (z ? addUp(z.rep) : 0) > (p ? addUp(p.rep) : 0) + 0.005, back = eq(w.id) && !swap, had = done('dias', b, 'wid', w.id, 'd');
+      if (back && !had) continue;
+      const d = round2((z ? nomNet(z) : 0) - (p ? p.days : 0) - had), pay = p && isNum(p.pay) ? p.pay : isNum(w.pay) ? w.pay : null;
       if (Math.abs(d) < 0.01 || pay === null) continue;
-      out.push({ key: `dias:${b.id}:${w.id}:${done}`, wid: w.id, name: w.name || 'Sin nombre', amount: round2(d * pay), why: `${d > 0 ? (d === 1 ? 'Le faltó' : 'Le faltaron') : d === -1 ? 'Se le pagó de más' : 'Se le pagaron de más'} ${nomDays(Math.abs(d))} en la ${nomNo(b)} (el pase de lista se marcó después)`, ref: { t: 'dias', nid: b.id, wid: w.id, d } });
+      out.push({ key: `dias:${b.id}:${w.id}:${had}`, wid: w.id, name: w.name || 'Sin nombre', amount: round2(d * pay), why: back ? `Se deshace el ajuste de ${nomDays(Math.abs(d))} de la ${nomNo(b)}: quedó como estaba` : `${d > 0 ? (d === 1 ? 'Le faltó' : 'Le faltaron') : d === -1 ? 'Se le pagó de más' : 'Se le pagaron de más'} ${nomDays(Math.abs(d))} en la ${nomNo(b)} (${d < 0 && swap ? 'va como trabajo aparte' : 'el pase de lista se marcó después'})`, ref: { t: 'dias', nid: b.id, wid: w.id, d } });
     }
-  });
+    // Un completivo de aquella nómina, si después cambió la marca de ese día.
+    for (const l of fz.lines) if (l.t === 'aparte' && l.way === 'oficio' && q.jobs.has(l.id)) {
+      const x = q.jobs.get(l.id), back = eq(l.wid, attIdxOf(sh, l.day), attIdxOf(sh, lineEnd(l))), had = done('aparte', b, 'id', l.id, 'a'), d = round2((back ? l.amount : x.err ? 0 : x.amount) - l.amount - had);
+      if (d) out.push({ key: `aparte:${b.id}:${l.id}:${had}`, wid: l.wid, name: l.name, amount: d, why: back ? `Se deshace el cambio de su trabajo aparte de la ${nomNo(b)}, ${nomDates(l)}: quedó como estaba` : `Cambió su trabajo aparte de la ${nomNo(b)}, ${nomDates(l)} (${x.err || 'el pase de lista se marcó después'})`, ref: { t: 'aparte', nid: b.id, id: l.id, a: d } });
+    }
+  }
   for (const b of before) for (const e of b.frozen.per) {
     const p = nomPays(b)[e.pk];
-    if (!p || p.how !== 'nocobro' || refs.some((r) => r.t === 'nocobro' && r.nid === b.id && r.pk === e.pk)) continue;
+    if (!p || p.how !== 'nocobro' || refs.some((x) => x.t === 'nocobro' && x.nid === b.id && x.pk === e.pk)) continue;
     out.push({ key: `nocobro:${b.id}:${e.pk}`, wid: e.wid, name: e.name, amount: e.total, why: `No cobró en la ${nomNo(b)}`, ref: { t: 'nocobro', nid: b.id, pk: e.pk } });
   }
-  return out;
+  for (const b of before) for (const l of nomLeft(b)) {
+    const x = nomCalc({ ...n, status: 'armando', lines: [...(n.lines || []), l] }).lines.find((y) => y.id === l.id);
+    out.push({ key: `linea:${b.id}:${l.id}`, line: l, wid: l.wid, name: x.name, amount: x.amount, why: `${nomLineText(x)}. Se anotó cuando la ${nomNo(b)} ya se había mandado${x.err ? ` (${x.err})` : ''}` });
+  }
+  const no = new Set(all.flatMap((x) => nomSkips(x).map((k) => k.key + '|' + k.amount)));
+  return out.filter((x) => !no.has(x.key + '|' + x.amount));
+}
+// Lo que quedó de antes y no se va a pagar: queda escrito quién lo dijo, sale en «Para revisar» y no se propone más, a menos que
+// cambie el monto.
+const nomSkips = (n) => Object.entries(n.skip || {}).filter(([, x]) => x && !x.off).map(([key, x]) => ({ ...x, key }));
+function nomSkip(nid, key, off) {
+  const n = nomOf(nid), x = n && (off ? (n.skip || {})[key] : nomPending(n).find((y) => y.key === key));
+  if (!x) return Promise.resolve(false);
+  return nomWrite(nid, ['armando'], (cur) => ({ skip: { ...(cur.skip || {}), [key]: { name: x.name, amount: x.amount, why: x.why, at: new Date().toISOString(), by: whoAmI(), ...(off ? { off: true } : {}) } } }), `${off ? 'Volvió a poner en «Quedó de antes»' : 'Dijo que no va, de lo que quedó de antes'}: ${x.name}, ${money(x.amount)} (${x.why})`.slice(0, 400), off ? 'Vuelve a salir para agregarlo' : 'Anotado: no va');
+}
+// Agrega a la nómina lo que quedó de antes: una cosa (`key`) o todas.
+function nomAddPending(nid, key) {
+  const n = nomOf(nid), list = n ? nomPending(n).filter((x) => !key || x.key === key) : [], at = new Date().toISOString();
+  if (!list.length) return Promise.resolve(false);
+  const add = list.map((x) => (x.line ? { ...x.line, at } : { id: x.key, t: 'ajuste', wid: x.wid, name: x.name, amount: x.amount, why: x.why, ref: x.ref, at, who: whoAmI() }));
+  return nomWrite(nid, ['armando'], (cur) => { const have = new Set((cur.lines || []).map((l) => l.id)), more = add.filter((l) => !have.has(l.id)); return more.length ? { lines: [...(cur.lines || []), ...more] } : null; },
+    list.length === 1 ? `Agregó lo que quedó de antes de ${list[0].name}: ${money(list[0].amount)} (${list[0].why})` : `Agregó lo que quedó de antes: ${list.map((x) => `${x.name} ${money(x.amount)}`).join(', ')}`.slice(0, 400), list.length === 1 ? 'Agregado a esta nómina' : `${list.length} agregados a esta nómina`);
 }
 
 /* ---------- maestros: el acuerdo y la cuenta de cada trabajo ---------- */
@@ -5673,10 +5769,11 @@ const jobAccLine = (w, j) => { const a = jobAcc(w, j); return [isNum(j.agreed) ?
 const nomHist = (n, what) => [...((n && n.hist) || []), histEntry(what)].slice(-200);
 // Todo cambio pasa por aquí: se mira cómo está la nómina en ese momento (no como se veía en la pantalla) y, si ya pasó de ese
 // paso, no se toca.
+const nomLocked = (n) => (nomSt(n) === 'cerrada' ? 'Esta nómina ya está cerrada: no se puede cambiar.' : `Esta nómina ya está «${NOM_LABEL[nomSt(n)].toLowerCase()}»: para cambiarla, toca «Corregir».`);
 async function nomWrite(id, allowed, fn, what, okMsg) {
   const ref = db.doc('nominas/' + id), snap = await ref.get(), cur = snap.exists ? { ...snap.data(), id } : null;
   if (!cur) { toast('Esa nómina ya no está.'); return false; }
-  if (!allowed.includes(nomSt(cur))) { toast(nomSt(cur) === 'cerrada' ? 'Esta nómina ya está cerrada: no se puede cambiar.' : `Esta nómina ya está «${NOM_LABEL[nomSt(cur)].toLowerCase()}»: para cambiarla, toca «Corregir».`); return false; }
+  if (!allowed.includes(nomSt(cur))) { toast(nomLocked(cur)); return false; }
   const upd = fn(cur);
   if (!upd) return false;
   const text = typeof what === 'function' ? what(cur) : what;
@@ -5697,22 +5794,28 @@ async function nomCreate(sh, number) {
   if (!nomOf(ref.id)) S.nominas = [...S.nominas, doc]; // se ve enseguida, sin esperar a que vuelva de la base
   return doc;
 }
-// Agregar o cambiar una línea (solo mientras se arma).
-function nomSaveLine(id, line, okMsg) {
+// Agregar o cambiar una línea: mientras se arma o, si queda para la próxima (`next`), hasta que se cierre. Lo que ya se mandó a
+// aprobar no se toca.
+const nomSentLine = (cur, id) => nomSt(cur) !== 'armando' && !!cur.frozen && cur.frozen.lines.some((l) => l.id === id);
+function nomSaveLine(id, line, okMsg, next) {
   const old = ((nomOf(id) || {}).lines || []).find((l) => l.id === line.id);
   const name = line.name || (wById(line.wid) || {}).name || '';
-  return nomWrite(id, ['armando'], (cur) => {
+  return nomWrite(id, next ? ['armando', 'aprobar', 'aprobada'] : ['armando'], (cur) => {
+    if (nomSentLine(cur, line.id)) { toast(nomLocked(cur)); return null; }
     const list = cur.lines || [], at = list.findIndex((l) => l.id === line.id);
     return { lines: at < 0 ? [...list, line] : list.map((l, k) => (k === at ? { ...l, ...line } : l)) };
-  }, `${old ? 'Cambió' : 'Agregó'} ${{ aparte: 'el trabajo aparte', fijo: 'el pago fijo', maestro: 'el avance', ajuste: 'el ajuste' }[line.t]} de ${name}${nomLineMoney(line)}`, okMsg);
+  }, `${next ? 'Para la próxima: ' : ''}${old ? 'Cambió' : 'Agregó'} ${{ aparte: 'el trabajo aparte', fijo: 'el pago fijo', maestro: 'el avance', ajuste: 'el ajuste' }[line.t]} de ${name}${nomLineMoney(line)}`, okMsg);
 }
 const nomLineMoney = (l) => { const v = l.t === 'maestro' ? round2((l.gross || 0) - (l.ret || 0)) : l.t === 'aparte' && l.way === 'oficio' ? null : l.amount; return isNum(v) ? `: ${money(v)}` : l.t === 'aparte' && isNum(l.price) ? `: día de ${money(l.price)}` : ''; };
-const nomDropLine = (id, lineId) => nomWrite(id, ['armando'], (cur) => ({ lines: (cur.lines || []).filter((l) => l.id !== lineId), gone: { ...(cur.gone || {}), [lineId]: new Date().toISOString() } }), (cur) => { const l = (cur.lines || []).find((x) => x.id === lineId); return l ? `Quitó ${{ aparte: 'el trabajo aparte', fijo: 'el pago fijo', maestro: 'el avance', ajuste: 'el ajuste' }[l.t]} de ${(wById(l.wid) || l).name || ''}${nomLineMoney(l)}` : ''; }, 'Línea quitada');
+const nomDropLine = (id, lineId) => nomWrite(id, ['armando', 'aprobar', 'aprobada'], (cur) => { if (nomSentLine(cur, lineId)) { toast(nomLocked(cur)); return null; } return { lines: (cur.lines || []).filter((l) => l.id !== lineId), gone: { ...(cur.gone || {}), [lineId]: new Date().toISOString() } }; }, (cur) => { const l = (cur.lines || []).find((x) => x.id === lineId); return l ? `Quitó ${{ aparte: 'el trabajo aparte', fijo: 'el pago fijo', maestro: 'el avance', ajuste: 'el ajuste' }[l.t]} de ${(wById(l.wid) || l).name || ''}${nomLineMoney(l)}` : ''; }, 'Línea quitada');
 // «Lo vi antes de empezar» y «Lo vi terminado»: se anotan en la visita, con su foto, hasta que la nómina se cierre. No son parte
 // de lo aprobado (se pueden completar después), así que no cambian el código de control.
 const SEEN = { start: { long: 'Lo vi antes de empezar', short: 'Lo vi antes', tag: 'Antes', what: 'antes de empezar' }, end: { long: 'Lo vi terminado', short: 'Lo vi terminado', tag: 'Después', what: 'terminado' } };
 const seenFiles = (l) => Object.values((l && l.seen) || {}).flatMap((s) => [s.photoId, s.thumbId]).filter(Boolean);
 const dropFiles = async (ids) => { for (const a of ids) await assets.delete(a).catch(() => {}); };
+// Un trabajo que quedó para la próxima está en las dos nóminas, con las mismas fotos: no se borran mientras otra las tenga.
+const seenElsewhere = (nid) => new Set(S.nominas.filter((x) => x.id !== nid).flatMap((x) => (x.lines || []).flatMap(seenFiles)));
+const dropSeen = (ids, nid) => { const keep = seenElsewhere(nid); return dropFiles(ids.filter((a) => !keep.has(a))); };
 async function nomSetSeen(id, lineId, k, on, ph) {
   let old = [];
   const ok = await nomWrite(id, ['armando', 'aprobar', 'aprobada'], (cur) => {
@@ -5722,13 +5825,14 @@ async function nomSetSeen(id, lineId, k, on, ph) {
     old = seenFiles({ seen: { k: (l.seen || {})[k] || {} } });
     return { lines: cur.lines.map((x) => (x.id === lineId ? { ...x, seen: { ...(x.seen || {}), [k]: on ? { at, by: whoAmI(), ...(ph || {}) } : { off: true, at } } } : x)) };
   }, (cur) => { const l = cur.lines.find((x) => x.id === lineId); return `${on ? '' : 'Quitó: '}${ph ? 'Tomó la foto de' : 'Vio'} ${k === 'end' ? 'terminado' : 'antes de empezar'} el trabajo de ${(wById(l.wid) || l).name || ''} (${l.what || ''})`; }, on ? (ph ? 'Foto guardada' : 'Anotado') : 'Quitado');
-  await dropFiles(ok ? old : ph ? [ph.photoId, ph.thumbId] : []); // la foto que se cambió, o la que no se llegó a guardar
+  await dropSeen(ok ? old : ph ? [ph.photoId, ph.thumbId] : [], id); // la foto que se cambió, o la que no se llegó a guardar
   return ok;
 }
 async function nomSend(id) {
-  const n = nomOf(id);
-  if (!n) return;
   await flushAtt();
+  // Como está guardada en este momento, no como se veía en la pantalla.
+  const got = await db.doc('nominas/' + id).get(), n = got.exists ? { ...got.data(), id } : null;
+  if (!n) return;
   const snap = await db.doc('asistencia/' + n.sheetId).get();
   if (!snap.exists) { toast('No se encontró el pase de lista de esa quincena.'); return; }
   const v = nomCalc(n, { ...snap.data(), id: n.sheetId }), ck = nomCheck(n, v);
@@ -5846,8 +5950,9 @@ const nomSeenPill = (n, l) => {
   const s = nomSeen(n, l.id), ph = ['start', 'end'].filter((k) => s[k] && s[k].thumbId).map((k) => `<span class="nl-ph"><img src="${esc(assetUrl(s[k].thumbId))}" alt="Foto: ${SEEN[k].what}" loading="lazy"><i>${SEEN[k].tag}</i></span>`).join('');
   return `<span class="nl-pills">${s.end ? `<span class="pill pagada">${ICON.check} Visto terminado</span>` : s.start ? '<span class="pill pendiente">Visto antes, falta terminado</span>' : '<span class="pill pendiente">Nadie lo ha visto</span>'}</span>${ph ? `<span class="nl-phs">${ph}</span>` : ''}`;
 };
-const nomJobText = (l) => [l.what, l.place, l.qty].filter(Boolean).join(' · ');
-const nomJobSub = (l) => [nomDates(l), NOM_TIME[l.time] || '', l.by ? 'lo autorizó ' + l.by : ''].filter(Boolean).join(' · ');
+const dots = (a) => a.filter(Boolean).join('\u00a0· '); // el punto se queda al final de la línea, no solo al principio de la otra
+const nomJobText = (l) => dots([l.what, l.place, l.qty]);
+const nomJobSub = (l) => dots([nomDates(l), l.late ? 'de la quincena anterior' : '', NOM_TIME[l.time] || '', l.by ? 'lo autorizó ' + l.by : '']);
 
 function nomDetailHTML(n, D) {
   const st = nomSt(n), edit = canEdit(), arm = edit && st === 'armando', v = nomView(n), T = v.totals, c = nomCash(n, v), ck = st === 'armando' ? nomCheck(n, v) : null;
@@ -5861,7 +5966,7 @@ function nomDetailHTML(n, D) {
   const two = (a, b) => `<div class="nom-2"><div class="nom-col">${a}</div><div class="nom-col">${b}</div></div>`;
   const payBox = st === 'aprobada' || st === 'cerrada' ? two(nomPaysHTML(n, v, c), nomCashHTML(n, v, c) + (st === 'aprobada' ? nomCloseHTML(n, v) : '')) : '';
   return head + payBox + two(nomSumHTML(v), prev ? nomDiffHTML(v, prev) : '<div class="card"><h2>Qué cambió desde la anterior</h2><p class="hint">Es la primera nómina de esta obra en la app: no hay otra para comparar.</p></div>')
-    + nomWarnsHTML(n, v) + (arm ? nomPendingHTML(n, v) : st !== 'armando' ? nomDriftHTML(n) : '') + nomPeopleHTML(n, v) + nomLinesHTML(n, v, arm) + nomDocsHTML(n, v) + nomHistHTML(n) + nomDelHTML(n);
+    + nomWarnsHTML(n, v) + (arm ? nomPendingHTML(n) : st !== 'armando' ? nomDriftHTML(n) : '') + nomPeopleHTML(n, v) + nomLinesHTML(n, v, arm) + nomDocsHTML(n, v) + nomHistHTML(n) + nomDelHTML(n);
 }
 // En qué va y qué toca ahora.
 function nomStateHTML(n, v, ck, c) {
@@ -5898,7 +6003,7 @@ function nomSumHTML(v) {
   return `<div class="card"><h2>De qué se compone</h2><div class="table-wrap"><table class="sum"><tbody>${rows.join('')}</tbody><tfoot><tr><td>Total</td><td class="num">${esc(money(T.total))}</td></tr></tfoot></table></div></div>`;
 }
 function nomDiffHTML(v, prev) {
-  const b = nomView(prev), d = nomDiff(v, b), show = (x, k) => (k === 'm' ? money(x) : fmtDays(x)), pct = (a, z) => (a ? ` (${z >= a ? '+' : '−'}${Math.abs(Math.round(((z - a) / Math.abs(a)) * 100))} %)` : '');
+  const d = nomDiff(v, prev), show = (x, k) => (k === 'm' ? money(x) : fmtDays(x)), pct = (a, z) => (a ? ` (${z >= a ? '+' : '−'}${Math.abs(Math.round(((z - a) / Math.abs(a)) * 100))} %)` : '');
   const rows = d.rows.map(([label, was, now, k]) => { const x = round2(now - was); return `<div class="nd"><span>${esc(label)}</span><span class="nd-v"><b>${esc(show(now, k))}</b><small>${x ? `<i class="${x > 0 ? 'up' : 'down'}">${x > 0 ? '+' : '−'}${esc(show(Math.abs(x), k))}${esc(pct(was, now))}</i> <span>antes ${esc(show(was, k))}</span>` : 'igual que antes'}</small></span></div>`; }).join('');
   return `<div class="card"><h2>Qué cambió desde la ${esc(nomNo(prev))}</h2><div class="nd-list">${rows}</div>${d.notes.length ? `<ul class="nom-notes">${d.notes.map(([k, t]) => `<li><b>${esc(k)}:</b> ${esc(t)}</li>`).join('')}</ul>` : '<p class="hint">Son las mismas personas, con el mismo pago por día.</p>'}</div>`;
 }
@@ -5907,21 +6012,26 @@ function nomWarnsHTML(n, v) {
   if (!w.length) return `<div class="msg ok">${ICON.check}<span>No hay nada raro que revisar.</span></div>`;
   return `<div class="card nom-warns"><h2>Para revisar (${w.length})</h2><ul class="nom-list">${w.map((x) => `<li>${ICON.alert}<span>${esc(x.text)}</span>${live && x.go && (nomSt(n) === 'armando' || x.k === 'visto') ? nomGo(x.go, n) : ''}</li>`).join('')}</ul></div>`;
 }
-// Lo que quedó de las nóminas anteriores (días marcados después, dinero que no se cobró): se agrega con un toque.
-function nomPendingHTML(n, v) {
-  const list = nomPending(n, v);
-  if (!list.length) return '';
-  return `<div class="card"><h2>Quedó de antes</h2><p class="hint">Cambió en el pase de lista después de aprobada esa nómina, o alguien no cobró. Agrégalo si va en esta.</p><ul class="nom-list">${list.map((x) => `<li>${ICON.alert}<span><b>${esc(x.name)}</b>: ${esc(x.why)}. <b class="mono">${esc(money(x.amount))}</b></span><button type="button" class="btn sm" data-act="nom-pend" data-n="${esc(n.id)}" data-id="${esc(x.key)}">Agregar</button></li>`).join('')}</ul></div>`;
+// Lo que quedó de las nóminas anteriores (días marcados después, trabajos que llegaron tarde, dinero que no se cobró): se
+// agrega con un toque.
+function nomPendingHTML(n) {
+  const list = nomPending(n), no = nomSkips(n), id = esc(n.id), key = 'quedo:' + n.id, some = list.length > 8 && !S.showAll.has(key) ? list.slice(0, 5) : list;
+  if (!list.length && !no.length) return '';
+  const row = (x, act, cls) => `<li${cls ? ` class="${cls}"` : ''}><b>${esc(x.name)}</b><b class="nl-amt">${esc(money(x.amount))}</b><span>${esc(x.why)}</span><div>${act}</div></li>`, of = (x) => `lo de ${esc(x.name)}, ${esc(money(x.amount))}`;
+  return `<div class="card"><div class="nom-h"><h2>Quedó de antes</h2>${list.length ? `<b class="mono">${esc(money(round2(list.reduce((t, x) => t + x.amount, 0))))}</b>` : ''}</div>${list.length ? '<p class="hint">Se marcó o se anotó cuando la nómina anterior ya se había mandado, o alguien no cobró. Agrégalo si va en esta.</p>' : ''}${list.length > 1 ? `<div><button type="button" class="btn sm" data-act="nom-pend" data-n="${id}">${ICON.plus} Agregar todo (${list.length})</button></div>` : ''}<ul class="nom-pend">${some.map((x) => row(x, `<button type="button" class="btn ghost sm" data-act="nom-skip" data-n="${id}" data-id="${esc(x.key)}" aria-label="No va: ${of(x)}">No va</button><button type="button" class="btn sm" data-act="nom-pend" data-n="${id}" data-id="${esc(x.key)}" aria-label="Agregar ${of(x)}">Agregar</button>`)).join('')}${no.map((x) => row({ ...x, why: 'No va. ' + x.why }, `<button type="button" class="btn ghost sm" data-act="nom-unskip" data-n="${id}" data-id="${esc(x.key)}" aria-label="Volver a poner ${of(x)}">Volver a ponerlo</button>`, 'off')).join('')}</ul>${some.length < list.length ? `<div><button type="button" class="btn sm more" data-act="more" data-k="${esc(key)}">Ver ${list.length - some.length} más</button></div>` : ''}</div>`;
 }
-// Si después de mandarla cambió el pase de lista, se dice: no cambia lo aprobado.
+// Lo que pasó después de mandarla, que no cambia lo aprobado: lo que se anotó para la próxima, lo que otro aparato cambió y
+// las marcas nuevas del pase de lista.
 function nomDriftHTML(n) {
-  const sh = nomSheet(n);
-  if (!sh || !n.frozen) return '';
-  const live = nomCalc({ ...n, lines: [] }), was = (p) => round2(p.v.reduce((t, x) => t + (x || 0), 0)), d = [];
-  for (const wid of new Set([...live.people, ...n.frozen.people].map((p) => p.wid))) { const a = n.frozen.people.find((p) => p.wid === wid), b = live.people.find((p) => p.wid === wid), x = round2((b ? was(b) : 0) - (a ? was(a) : 0)); if (x) d.push(`${(b || a).name} ${x > 0 ? '+' : '−'}${fmtDays(Math.abs(x))}`); }
-  // Lo que otro aparato anotó, cambió o quitó cuando ya estaba mandada: no entra en lo aprobado.
-  const who = (l) => nomLineWho({ ...l, name: (wById(l.wid) || l).name || '' }), late = (n.lines || []).filter((l) => !n.frozen.lines.some((x) => x.id === l.id && x.at === l.at)).concat(n.frozen.lines.filter((x) => !(n.lines || []).some((l) => l.id === x.id)));
-  return (late.length ? `<div class="msg warn">${ICON.alert}<span>En otro aparato se anotó, cambió o quitó algo después de mandarla, y lo aprobado no lo tiene: ${esc(listY(late.map(who), 4))}. ${nomSt(n) === 'cerrada' || Object.keys(nomPays(n)).length ? 'Anótalo en la próxima.' : 'Si va en esta, toca «Corregir»; si no, anótalo en la próxima.'}</span></div>` : '')
+  const sh = nomSheet(n), fz = n.frozen;
+  if (!sh || !fz) return '';
+  const open = nomSt(n) !== 'cerrada' && !Object.keys(nomPays(n)).length, q = nomReplay(sh, {}), d = [], left = nomLeftCalc(n);
+  for (const wid of new Set([...q.people, ...fz.people].map((p) => p.wid))) { const a = fz.people.find((p) => p.wid === wid), b = q.by.get(wid), x = round2((b ? addUp(b.v) : 0) - (a ? addUp(a.v) : 0)); if (x) d.push(`${(b || a).name} ${x > 0 ? '+' : '−'}${fmtDays(Math.abs(x))}`); }
+  const mine = n.lines || [], who = (l) => nomLineWho({ ...l, name: (wById(l.wid) || l).name || '' });
+  const moved = mine.filter((l) => { const x = fz.lines.find((y) => y.id === l.id); return x ? x.at !== l.at : l.t === 'fijo'; }).concat(fz.lines.filter((x) => !mine.some((l) => l.id === x.id)));
+  const rows = left.map((l) => nomRow({ act: 'nom-line', n: n.id, id: l.id, wid: l.wid, name: l.name, text: l.t === 'aparte' ? nomJobText(l) : nomLineText(l), sub: dots([l.t === 'aparte' ? nomJobSub(l) : '', l.err ? 'falta corregir: ' + l.err : nomLineHow(l)]), pills: l.t === 'aparte' ? nomSeenPill(n, l) : '', amount: money(l.amount), cls: l.err ? 'bad' : '' }));
+  return (rows.length ? nomSec('Para la próxima nómina', '', `<div class="nl-list">${rows.join('')}</div>`, '', `Se anotó cuando esta ya se había mandado: no está en lo aprobado. La próxima lo propone en «Quedó de antes».${open ? ' Si va en esta, toca «Corregir».' : ''}`) : '')
+    + (moved.length ? `<div class="msg warn">${ICON.alert}<span>En otro aparato se cambió o se quitó algo después de mandarla, y lo aprobado no lo tiene: ${esc(listY(moved.map(who), 4))}. ${open ? 'Si va en esta, toca «Corregir»; si no, ponlo como ajuste en la próxima.' : 'Ponlo como ajuste en la próxima.'}</span></div>` : '')
     + (d.length ? `<div class="msg hint">${ICON.alert}<span>El pase de lista cambió después de mandarla (${esc(listY(d, 6))}). Lo aprobado no cambia; la diferencia va en la nómina siguiente.</span></div>` : '');
 }
 function nomPeopleHTML(n, v) {
@@ -5940,7 +6050,7 @@ function nomLinesHTML(n, v, arm) {
   const list = (arr) => (arr.length ? `<div class="nl-list">${arr.join('')}</div>` : '');
   const out = [];
   const ap = of('aparte');
-  if (ap.length || arm) out.push(nomSec('Trabajos aparte', ap.length ? money(T.aparte) : '', list(ap.map((l) => nomRow({ act: 'nom-line', n: n.id, id: l.id, wid: l.wid, name: l.name, text: nomJobText(l), sub: [nomJobSub(l), errTxt(l) || nomLineHow(l)].join(' · '), pills: nomSeenPill(n, l), amount: money(l.amount), cls: l.err ? 'bad' : '' }))), add('nom-add-job', 'Trabajo aparte'), ap.length ? '' : 'Lo que alguien hizo además de su día (o en otro oficio que se paga mejor): quién, qué día, dónde, qué y cuánto. Nunca va metido en los días.'));
+  if (ap.length || arm) out.push(nomSec('Trabajos aparte', ap.length ? money(T.aparte) : '', list(ap.map((l) => nomRow({ act: 'nom-line', n: n.id, id: l.id, wid: l.wid, name: l.name, text: nomJobText(l), sub: dots([nomJobSub(l), errTxt(l) || nomLineHow(l)]), pills: nomSeenPill(n, l), amount: money(l.amount), cls: l.err ? 'bad' : '' }))), add('nom-add-job', 'Trabajo aparte'), ap.length ? '' : 'Lo que alguien hizo además de su día (o en otro oficio que se paga mejor): quién, qué día, dónde, qué y cuánto. Nunca va metido en los días.'));
   const ma = of('maestro');
   if (ma.length || arm) out.push(nomSec('Maestros', ma.length ? money(T.maestro) : '', list(ma.map((l) => { const a = l.acc; return nomRow({ act: 'nom-line', n: n.id, id: l.id, wid: l.wid, name: l.name, text: [l.what, isNum(l.pct) ? `va hecho el ${fmtQty(l.pct)} %` : ''].filter(Boolean).join(' · '), sub: [errTxt(l) || nomLineHow(l), a && isNum(a.agreed) ? `pagado ${money(a.paid)} de ${money(a.agreed)}` : 'sin precio acordado', l.method && l.method !== 'efectivo' ? NOM_METHODS.find((m) => m[0] === l.method)[1].toLowerCase() : ''].filter(Boolean).join(' · '), amount: money(l.amount), cls: l.err ? 'bad' : '' }); })), add('nom-add-ma', 'Avance a un maestro'), ma.length ? '' : 'El avance de cada maestro, contra lo que se acordó por su trabajo: la app lleva cuánto se le ha pagado y cuánto falta.'));
   const fi = of('fijo');
@@ -6016,15 +6126,20 @@ const segBtns = (act, opts, cur, dis) => opts.map(([v, l]) => `<button type="but
 function openNomJob(nid, lineId, pre = {}) {
   const n = nid ? nomOf(nid) : null, sh = n ? nomSheet(n) : S.asistencia.find((x) => x.id === pre.sheetId);
   if (!sh) { toast('No se encontró el pase de lista de esa quincena.'); return; }
-  if (n && !lineId && nomSt(n) !== 'armando') { toast(`La ${nomNo(n)} ya está «${NOM_LABEL[nomSt(n)].toLowerCase()}»: anótalo en la próxima.`); return; }
+  const st = n ? nomSt(n) : 'armando';
+  if (!lineId && st === 'cerrada') { toast(`La ${nomNo(n)} ya está cerrada: anótalo en la próxima.`); return; }
   const l = lineId && n ? (n.lines || []).find((x) => x.id === lineId) : null;
   if (lineId && !l) return;
-  const edit = canEdit() && (!n || nomSt(n) === 'armando'), dis = edit ? '' : ' disabled', people = attSheetWorkers(sh), from = sh.start, to = attEnd(sh);
-  const today = todayISO(), d = l || { wid: pre.wid || '', day: pre.day || (today >= from && today <= to ? today : to), to: '', time: 'dia', way: 'oficio', price: null, amount: null, replaces: false, what: '', place: '', qty: '', by: '' };
-  const seen = l ? nomSeen(n, l.id) : {}, sb = (k) => `<div class="sb" id="nj-sb-${k}">${seenBlock(k, seen[k], { n: nid, id: lineId, can: canEdit() && (!n || nomSt(n) !== 'cerrada') })}</div>`;
+  // Si la nómina ya se mandó, un trabajo nuevo queda anotado para la próxima. Y al revés: en la que se está armando se puede
+  // poner uno de la quincena anterior.
+  const next = st !== 'armando' && (!l || nomLeft(n).some((x) => x.id === l.id)), old = st === 'armando' && n ? prevSheet(sh) : null;
+  const edit = canEdit() && (st === 'armando' || (next && st !== 'cerrada')), dis = edit ? '' : ' disabled', people = attSheetWorkers(sh), from = old ? old.start : sh.start, to = attEnd(sh);
+  if (old) for (const w of attSheetWorkers(old)) if (!people.includes(w)) people.push(w);
+  const today = todayISO(), d = l || { wid: pre.wid || '', day: pre.day || (today >= sh.start && today <= to ? today : to), to: '', time: 'dia', way: 'oficio', price: null, amount: null, replaces: false, what: '', place: '', qty: '', by: '' };
+  const seen = l ? nomSeen(n, l.id) : {}, sb = (k) => `<div class="sb" id="nj-sb-${k}">${seenBlock(k, seen[k], { n: nid, id: lineId, can: canEdit() && st !== 'cerrada' })}</div>`;
   const multi = !!(d.to && d.to > d.day);
   openSheet(`<form id="nj-form" autocomplete="off">${sheetHead(l ? 'Trabajo aparte' : 'Nuevo trabajo aparte')}<div class="sheet-b">
-    ${l && n && !edit ? `<p class="usage">La ${esc(nomNo(n))} está «${esc(NOM_LABEL[nomSt(n)].toLowerCase())}»: el trabajo ya no se cambia${nomSt(n) !== 'cerrada' ? ', pero puedes anotar que lo viste' : ''}.</p>` : ''}
+    ${next && st !== 'cerrada' ? `<div class="msg hint">${ICON.alert}<span>La ${esc(nomNo(n))} ya se mandó: este trabajo queda anotado y sale para agregarlo en la próxima.</span></div>` : l && n && !edit ? `<p class="usage">La ${esc(nomNo(n))} está «${esc(NOM_LABEL[st].toLowerCase())}»: el trabajo ya no se cambia${st !== 'cerrada' ? ', pero puedes anotar que lo viste' : ''}.</p>` : ''}
     <div class="fields">
       <div class="field full"><label for="nj-wid">Quién lo hizo</label><select id="nj-wid"${dis}><option value="">Elige la persona</option>${people.map((w) => `<option value="${esc(w.id)}"${w.id === d.wid ? ' selected' : ''}>${esc(w.name || '')}${w.role ? ` (${esc(w.role)})` : ''}</option>`).join('')}${d.wid && !people.some((w) => w.id === d.wid) ? `<option value="${esc(d.wid)}" selected>${esc((wById(d.wid) || d).name || '')}</option>` : ''}</select></div>
       <div class="field"><label for="nj-day" id="nj-day-l">${multi ? 'Desde el' : 'Qué día'}</label><input id="nj-day" type="date" min="${from}" max="${to}" value="${esc(d.day || '')}"${dis}></div>
@@ -6045,7 +6160,7 @@ function openNomJob(nid, lineId, pre = {}) {
     <p class="hint">Anótalo en la visita, con su foto. Lo que nadie vio sale en «Para revisar», y quien aprueba ve las fotos.</p>
     <div class="seen-row" id="nj-seen">${sb('start')}${sb('end')}</div>
     ${l && edit ? `<div><button type="button" class="btn danger sm" data-act="nom-line-del" data-n="${esc(nid)}" data-id="${esc(lineId)}">${ICON.trash} Quitar este trabajo</button></div>` : ''}
-  </div>${edit ? `<div class="sheet-f"><button type="submit" class="btn primary block">${l ? 'Guardar' : 'Agregar a la nómina'}</button></div>` : ''}</form>${nomDl('dl-nj-what', njPrev('what'))}${nomDl('dl-nj-place', njPrev('place'))}${nomDl('dl-nj-by', uniqList([...njPrev('by'), ...S.orders.map((o) => o.requestedBy)]).slice(0, 80))}`, { type: 'nomjob', id: lineId || 'nuevo', nid: n ? n.id : '', sheetId: sh.id, line: lineId || '', time: d.time, way: d.way, seen: {}, ph: {} });
+  </div>${edit ? `<div class="sheet-f"><button type="submit" class="btn primary block">${l ? 'Guardar' : next ? 'Guardar para la próxima' : 'Agregar a la nómina'}</button></div>` : ''}</form>${nomDl('dl-nj-what', njPrev('what'))}${nomDl('dl-nj-place', njPrev('place'))}${nomDl('dl-nj-by', uniqList([...njPrev('by'), ...S.orders.map((o) => o.requestedBy)]).slice(0, 80))}`, { type: 'nomjob', id: lineId || 'nuevo', nid: n ? n.id : '', sheetId: sh.id, line: lineId || '', time: d.time, way: d.way, next, seen: {}, ph: {} });
   njRefresh();
 }
 // Cada visita: el botón para anotarla y su foto. Si el trabajo todavía no se ha agregado (sin `id`), espera en la hoja.
@@ -6115,10 +6230,10 @@ function njRefresh() {
   $('#nj-way-w').hidden = off; $('#nj-price-w').hidden = way !== 'oficio'; $('#nj-amount-w').hidden = way !== 'monto'; $('#nj-rep-w').hidden = way !== 'monto' || off;
   const d = njDraft(), box = $('#nj-res'), filled = d.wid && d.day && (way === 'oficio' ? isNum(d.price) : isNum(d.amount));
   if (!filled) { box.classList.remove('warn', 'ok'); box.innerHTML = `<span>${way === 'oficio' ? 'Se le paga la diferencia: lo que vale el día en ese oficio menos su día normal, que ya está en el pase de lista.' : 'Se le paga el precio acordado, en su propia línea.'}</span>`; return; }
-  const { l, p } = njCalc(d);
+  const { l, p } = njCalc(d), late = l.late ? ' Es de la quincena anterior.' : '';
   box.classList.toggle('warn', !!l.err); box.classList.toggle('ok', !l.err);
-  box.innerHTML = l.err ? `<span>${esc(l.err.charAt(0).toUpperCase() + l.err.slice(1))}.</span>` : way === 'oficio' ? `<span>${esc(money(d.price))} − ${esc(money(l.base))} (su día)${l.eff !== 1 ? ` × ${esc(nomDays(l.eff))}` : ''} = <b>${esc(money(l.amount))}</b>, además de su día normal.</span>`
-    : `<span>Se le paga <b>${esc(money(l.amount))}</b>${d.replaces ? ` en lugar de su día normal (${esc(money(round2(l.eff * ((p && p.pay) || 0))))} menos en los días)` : off ? ', además de su día' : ', además de su día normal'}.</span>`;
+  box.innerHTML = l.err ? `<span>${esc(l.err.charAt(0).toUpperCase() + l.err.slice(1))}.</span>` : way === 'oficio' ? `<span>${esc(money(d.price))} − ${esc(money(l.base))} (su día)${l.eff !== 1 ? ` × ${esc(nomDays(l.eff))}` : ''} = <b>${esc(money(l.amount))}</b>, además de su día normal.${late}</span>`
+    : `<span>Se le paga <b>${esc(money(l.amount))}</b>${d.replaces ? ` en lugar de su día normal${l.late || s.next ? '. Si ese día ya se le pagó, sale en «Quedó de antes» para descontárselo' : ` (${esc(money(round2(l.eff * ((p && p.pay) || 0))))} menos en los días)`}` : off ? ', además de su día' : ', además de su día normal'}.${late}</span>`;
 }
 async function saveNomJob() {
   const s = S.sheet, d = njDraft();
@@ -6132,7 +6247,7 @@ async function saveNomJob() {
   const now = new Date().toISOString(), seen = {};
   try { for (const k of ['start', 'end']) if (s.seen[k]) seen[k] = { at: s.seen[k], by: whoAmI(), ...(s.ph[k] ? await seenUpload(s.ph[k]) : {}) }; } catch (e) { console.error(e); toast('No se pudo guardar la foto. ' + upErr(e) + '.'); await dropFiles(seenFiles({ seen })); return; }
   const line = { ...d, id: s.line || newKey(), at: now, who: whoAmI(), ...(s.line ? {} : { seen }) };
-  if (await nomSaveLine(nid, line, s.line ? 'Trabajo guardado' : 'Trabajo aparte agregado')) { for (const p of Object.values(s.ph)) URL.revokeObjectURL(p.url); closeSheet(); } else await dropFiles(seenFiles({ seen }));
+  if (await nomSaveLine(nid, line, s.line ? 'Trabajo guardado' : s.next ? 'Guardado: sale para agregarlo en la próxima' : 'Trabajo aparte agregado', s.next)) { for (const p of Object.values(s.ph)) URL.revokeObjectURL(p.url); closeSheet(); } else await dropFiles(seenFiles({ seen }));
 }
 
 /* ---------- nómina: avance de un maestro ---------- */
@@ -6474,11 +6589,15 @@ async function attachNomSigned(id, file) {
 }
 
 /* ---------- nómina: en el pase de lista y en «Para hacer» ---------- */
-// Los trabajos aparte de un día, para anotar en la visita si se vieron antes de empezar y terminados.
+// Los trabajos aparte de un día, para anotar en la visita si se vieron antes de empezar y terminados. También los que llegaron
+// tarde y van en la nómina siguiente.
 function attJobsHTML(sh, k, edit) {
-  const n = nomOfSheet(sh.id), day = attDate(sh, k), st = n ? nomSt(n) : 'armando', list = n ? nomView(n).lines.filter((l) => l.t === 'aparte' && l.day <= day && (l.to > l.day ? l.to : l.day) >= day) : [];
-  const rows = list.map((l) => { const s = nomSeen(n, l.id), b = (kk) => `<div class="sb">${seenBlock(kk, s[kk], { n: n.id, id: l.id, sm: true, can: edit && st !== 'cerrada' })}</div>`; return `<div class="aj"><button type="button" class="aj-t" data-act="nom-line" data-n="${esc(n.id)}" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><span>${esc(nomJobText(l))}</span><small>${esc([NOM_TIME[l.time], l.err ? 'falta corregir: ' + l.err : money(l.amount)].join(' · '))}</small></button><div class="aj-b">${b('start')}${b('end')}</div></div>`; }).join('');
-  const add = edit && st === 'armando' ? `<button type="button" class="btn sm" data-act="att-job" data-id="${esc(sh.id)}" data-d="${day}">${ICON.plus} Trabajo aparte de este día</button>` : '';
+  const own = nomOfSheet(sh.id), st = own ? nomSt(own) : 'armando', day = attDate(sh, k), after = nominasOf(sh.projectId).filter((n) => String(nomFrom(n)) >= sh.start), got = new Set(), list = [];
+  for (const n of after) { const left = nomLeftCalc(n); for (const l of [...nomView(n).lines, ...left]) if (l.t === 'aparte' && l.day <= day && lineEnd(l) >= day && !got.has(l.id)) { got.add(l.id); list.push({ n, l, left: left.includes(l) }); } }
+  const rows = list.map(({ n, l, left }) => { const s = nomSeen(n, l.id), b = (kk) => `<div class="sb">${seenBlock(kk, s[kk], { n: n.id, id: l.id, sm: true, can: edit && nomSt(n) !== 'cerrada' })}</div>`; return `<div class="aj"><button type="button" class="aj-t" data-act="nom-line" data-n="${esc(n.id)}" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><span>${esc(nomJobText(l))}</span><small>${esc([NOM_TIME[l.time], l.err ? 'falta corregir: ' + l.err : money(l.amount), left ? 'para la próxima nómina' : n !== own ? 'va en la ' + nomNo(n) : ''].filter(Boolean).join(' · '))}</small></button><div class="aj-b">${b('start')}${b('end')}</div></div>`; }).join('');
+  // Con la nómina ya cerrada, un trabajo de estos días se pone directamente en la siguiente, si ya se está armando.
+  const to = st !== 'cerrada' ? own : after.find((n) => { const x = nomSt(n) === 'armando' && nomSheet(n); return !!x && (prevSheet(x) || {}).id === sh.id; });
+  const add = edit && (st !== 'cerrada' || to) ? `<button type="button" class="btn sm" data-act="att-job" data-n="${esc(to ? to.id : '')}" data-id="${esc(sh.id)}" data-d="${day}">${ICON.plus} Trabajo aparte de este día</button>` : '';
   return rows || add ? `<div class="att-jobs">${rows ? `<h3 class="h2">Trabajos aparte de este día</h3>${rows}` : ''}${add ? `<div>${add}</div>` : ''}</div>` : '';
 }
 function attNomHTML(sh, edit) {
@@ -6498,7 +6617,7 @@ function nomTodoRows(row, b) {
     else if (st === 'armando' && n.returnNote) out.push(row('!', `${name(n)}: la devolvieron para corregir`, go(n, 'Ver', ' primary'), 'now'));
   }
   // Los trabajos aparte de ayer para atrás que nadie ha visto terminados.
-  const un = S.nominas.filter((n) => nomSt(n) !== 'cerrada').flatMap((n) => nomUnseen(n, nomView(n)).filter((l) => (l.to > l.day ? l.to : l.day) <= today).map((l) => ({ n, l })));
+  const un = S.nominas.filter((n) => nomSt(n) !== 'cerrada').flatMap((n) => [...nomUnseen(n, nomView(n)), ...nomLeftCalc(n).filter((l) => l.t === 'aparte' && !nomSeen(n, l.id).end)].filter((l) => lineEnd(l) <= today).map((l) => ({ n, l })));
   if (un.length) out.push(row(un.length, `${un.length === 1 ? 'trabajo aparte que nadie ha visto terminado' : 'trabajos aparte que nadie ha visto terminados'}: ${esc(listY(un.map((x) => `${x.l.name}, ${x.l.what}`), 2))}`, b('nom-line', 'Ver', ` data-n="${esc(un[0].n.id)}" data-id="${esc(un[0].l.id)}"`), 'warn'));
   return out;
 }
@@ -6523,8 +6642,10 @@ function nomClick(a, t) {
     case 'nom-line-del':
       // Dos toques, para no quitarla por accidente.
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = '¿Quitar? Toca otra vez'; break; }
-      { const dead = seenFiles(((n && n.lines) || []).find((l) => l.id === id)); nomDropLine(nid, id).then((ok) => { if (ok) { closeSheet(); dropFiles(dead); } }); } break;
-    case 'nom-pend': { const x = n && nomPending(n, nomView(n)).find((y) => y.key === id); if (x) { t.disabled = true; nomSaveLine(nid, { id: x.key, t: 'ajuste', wid: x.wid, name: x.name, amount: x.amount, why: x.why, ref: x.ref, at: new Date().toISOString(), who: whoAmI() }, 'Agregado a esta nómina'); } break; }
+      { const dead = seenFiles(((n && n.lines) || []).find((l) => l.id === id)); nomDropLine(nid, id).then((ok) => { if (ok) { closeSheet(); dropSeen(dead, nid); } }); } break;
+    case 'nom-pend': t.disabled = true; nomAddPending(nid, id).finally(() => { if (t.isConnected) t.disabled = false; }); break;
+    case 'nom-skip': if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = '¿No va? Toca otra vez'; break; } t.disabled = true; nomSkip(nid, id); break;
+    case 'nom-unskip': t.disabled = true; nomSkip(nid, id, true); break;
     case 'nom-send': t.disabled = true; nomSend(nid).finally(() => { if (t.isConnected) t.disabled = false; }); break;
     case 'nom-reopen': nomReopen(nid); break;
     case 'nom-approve': if (amOwner()) nomApprove(nid, { via: 'cuenta', name: RT.sync.status().email, by: whoAmI() }); break;
@@ -6560,7 +6681,7 @@ function nomClick(a, t) {
     case 'seen-view': { const l = n && (n.lines || []).find((x) => x.id === id), k = t.dataset.k, s = l && nomSeen(n, id)[k]; if (s && s.photoId) showFile({ title: `${(wById(l.wid) || l).name || ''}, ${l.what || ''} (${SEEN[k].tag.toLowerCase()})`, fileId: s.photoId, fileType: 'image/jpeg' }); break; }
     case 'nx-sign': S.sheet.sign = t.dataset.v; for (const b of $$('#nx-sign button')) b.setAttribute('aria-pressed', String(b === t)); break;
     case 'na-giveback': { const g = $('#na-gross'), r = $('#na-ret'); if (!g.value.trim()) g.value = '0'; r.value = amountInput(-Number(t.dataset.v)); r.dataset.own = '1'; naRefresh(); break; }
-    case 'att-job': openNomJob((nomOfSheet(id) || {}).id || '', null, { sheetId: id, day: t.dataset.d }); break;
+    case 'att-job': openNomJob(t.dataset.n || '', null, { sheetId: id, day: t.dataset.d }); break;
     case 'ma-list': closeSheet(); openMaestros(n ? n.projectId : ''); break;
     case 'ma-new': openMaestro(null, { pid: t.dataset.p, kind: t.dataset.k }); break;
     case 'ma-open': openMaestro(id); break;
@@ -6680,7 +6801,7 @@ async function nomPdf(n) {
   if (of('aparte').length) {
     title('Trabajos aparte', money(A.aparte));
     table([['Persona', 88, ''], ['Cuándo', 76, ''], ['Qué hizo', 108, ''], ['Lugar exacto', 98, ''], ['Cuánto', 56, ''], ['Lo autorizó', 62, ''], ['Quién lo fue a ver', 92, ''], ['Cómo se paga', 96, ''], ['Monto', 60, 'r']],
-      of('aparte').map((l) => [l.name, `${nomDates(l)}, ${NOM_TIME[l.time] || ''}`, l.what, l.place, l.qty || 'Sin anotar', l.by, nomSeenText(n, l), bad(l) || nomLineHow(l), money(l.amount)]), { bold: [0, 8] });
+      of('aparte').map((l) => [l.name, `${nomDates(l)}${l.late ? ' (quincena anterior)' : ''}, ${NOM_TIME[l.time] || ''}`, l.what, l.place, l.qty || 'Sin anotar', l.by, nomSeenText(n, l), bad(l) || nomLineHow(l), money(l.amount)]), { bold: [0, 8] });
     y -= 6;
   }
   if (of('maestro').length) {
@@ -6693,7 +6814,7 @@ async function nomPdf(n) {
   if (of('ajuste').length) { title('Ajustes', money(A.ajuste)); table([['Persona', 170, ''], ['Por qué', 476, ''], ['Monto', 90, 'r']], of('ajuste').map((l) => [l.name, l.why, money(l.amount)]), { bold: [0, 2] }); y -= 6; }
 
   // De qué se compone (izquierda) y qué cambió desde la anterior (derecha).
-  const parts = [['Días del pase de lista', A.dias], ['Trabajos aparte', A.aparte], ['Pagos fijos', A.fijo], ['Avances a maestros', A.maestro], ['Ajustes', A.ajuste]].filter((r, k) => !k || r[1]), diff = prev ? nomDiff(v, nomView(prev)) : null;
+  const parts = [['Días del pase de lista', A.dias], ['Trabajos aparte', A.aparte], ['Pagos fijos', A.fijo], ['Avances a maestros', A.maestro], ['Ajustes', A.ajuste]].filter((r, k) => !k || r[1]), diff = prev ? nomDiff(v, prev) : null;
   const notes = diff ? diff.notes.flatMap(([k, t]) => wrapText(safe(`${k}: ${t}`), font, 7.5, 420)) : [];
   room(24 + 14 * Math.max(parts.length + 2, diff ? diff.rows.length + 1 : 2) + notes.length * 9.5);
   const y0 = y;
@@ -6794,7 +6915,7 @@ function nomWorkbook(n) {
   g.push([{ v: '', s: XS.totBlank }, { v: 'Total de la nómina', s: XS.totLabel }, { v: A.total, s: XS.totMoney }], []);
   g.push([{ v: '' }, { v: `Los días salen del pase de lista. x = no vino · Ap = ese día se paga como trabajo aparte${v.half.length ? ' · ½ = medio día' : ''}.`, s: XS.muted }]);
   add('Nómina', g, [5, 26, 16, ...ks.map(() => 7.5), 8, 14, 15], { selected: true });
-  if (of('aparte').length) add('Trabajos aparte', [...top('Trabajos aparte'), h(['Persona', 'Desde', 'Hasta', 'Cuándo', 'Qué hizo', 'Lugar exacto', 'Cuánto', 'Lo autorizó', 'Cómo se paga', 'Lo vieron antes', 'Lo vieron terminado', 'Monto'], [11]), ...of('aparte').map((l) => { const s = nomSeen(n, l.id); return [{ v: l.name }, d(l.day), d(l.to > l.day ? l.to : l.day), { v: NOM_TIME[l.time] || '' }, { v: l.what || '' }, { v: l.place || '' }, { v: l.qty || '' }, { v: l.by || '' }, l.err ? { v: 'Falta: ' + l.err, s: XS.warn } : { v: nomLineHow(l) }, { v: s.start ? seenBy(s.start) : 'No' }, { v: s.end ? seenBy(s.end) : 'No' }, m(l.amount)]; }), [{ v: 'Total', s: XS.totLabel }, ...blank(10), { v: A.aparte, s: XS.totMoney }]], [24, 12, 12, 18, 28, 26, 16, 18, 40, 24, 24, 15]);
+  if (of('aparte').length) add('Trabajos aparte', [...top('Trabajos aparte'), h(['Persona', 'Desde', 'Hasta', 'Cuándo', 'Qué hizo', 'Lugar exacto', 'Cuánto', 'Lo autorizó', 'Cómo se paga', 'Lo vieron antes', 'Lo vieron terminado', 'Monto'], [11]), ...of('aparte').map((l) => { const s = nomSeen(n, l.id); return [{ v: l.name }, d(l.day), d(l.to > l.day ? l.to : l.day), { v: (NOM_TIME[l.time] || '') + (l.late ? ', quincena anterior' : '') }, { v: l.what || '' }, { v: l.place || '' }, { v: l.qty || '' }, { v: l.by || '' }, l.err ? { v: 'Falta: ' + l.err, s: XS.warn } : { v: nomLineHow(l) }, { v: s.start ? seenBy(s.start) : 'No' }, { v: s.end ? seenBy(s.end) : 'No' }, m(l.amount)]; }), [{ v: 'Total', s: XS.totLabel }, ...blank(10), { v: A.aparte, s: XS.totMoney }]], [24, 12, 12, 18, 28, 26, 16, 18, 40, 24, 24, 15]);
   if (of('maestro').length) add('Maestros', [...top('Avances a maestros'), h(['Maestro', 'Oficio', 'Trabajo', 'Acordado', 'Pagado antes', 'Este avance', 'Retenido', 'Se le entrega', 'Pagado en total', '% pagado', '% hecho', 'Falta', 'Forma de pago'], [3, 4, 5, 6, 7, 8, 9, 10, 11]), ...of('maestro').map((l) => { const a = l.acc || {}; return [{ v: l.name }, { v: l.role }, { v: l.what || '' }, m(a.agreed), m(a.was), m(l.gross), m(l.ret), m(l.amount), m(a.paid), { v: isNum(a.agreed) && a.agreed ? Math.round((a.paid / a.agreed) * 100) : '' }, { v: isNum(a.pct) ? a.pct : '' }, m(isNum(a.agreed) ? round2(a.agreed - a.paid) : null), { v: nomMethod(l.method) }]; }), [{ v: 'Total', s: XS.totLabel }, ...blank(6), { v: A.maestro, s: XS.totMoney }, ...blank(5)]], [24, 16, 30, 15, 15, 15, 14, 15, 15, 10, 10, 15, 15]);
   const rest = [...of('fijo'), ...of('ajuste')];
   if (rest.length) add('Fijos y ajustes', [...top('Pagos fijos y ajustes'), h(['Persona', 'Qué es', 'Motivo o nota', 'Monto'], [3]), ...rest.map((l) => [{ v: l.name }, { v: l.t === 'fijo' ? 'Pago fijo' : 'Ajuste' }, { v: (l.t === 'fijo' ? l.note || l.role : l.why) || '' }, m(l.amount)]), [{ v: 'Total', s: XS.totLabel }, ...blank(2), { v: round2(A.fijo + A.ajuste), s: XS.totMoney }]], [26, 14, 60, 15]);
@@ -7653,7 +7774,8 @@ async function purgeTrash(all) {
   const lim = Date.now() - TRASH_DAYS * 864e5;
   for (const e of S.papelera.filter((x) => all || (Date.parse(x.deletedAt || '') || 0) < lim)) {
     await dbw(() => db.doc('papelera/' + e.id).delete()).catch((er) => console.warn(er));
-    for (const a of trashFiles(e)) { try { await assets.delete(a); } catch (er) { /* ya no está */ } }
+    const keep = e.kind === 'nomina' ? seenElsewhere('') : new Set();
+    for (const a of trashFiles(e)) if (!keep.has(a)) { try { await assets.delete(a); } catch (er) { /* ya no está */ } }
   }
 }
 function openTrash() {
@@ -7742,7 +7864,7 @@ function renderSyncChip() {
   const [cls, txt] = s.status === 'syncing' ? ['busy', 'Sincronizando'] : s.status === 'error' ? ERR[s.code] || ['bad', 'Error'] : pend ? ['pend', `${pend} por subir`] : ['ok', 'Al día'];
   el.hidden = false;
   el.className = 'sync-chip ' + cls;
-  el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10.2a4.3 4.3 0 0 0 .6-8.56A6.2 6.2 0 0 0 5.9 9.6 4.5 4.5 0 0 0 7 18.5z"/></svg><span>${esc(txt)}</span>`;
+  el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10.2a4.3 4.3 0 0 0 .6-8.56A6.2 6.2 0 0 0 5.9 9.6 4.5 4.5 0 0 0 7 18.5z"/>${cls === 'off' ? '<path d="M4 4l16 17"/>' : ''}</svg><span>${esc(txt)}</span>${cls === 'pend' || cls === 'bad' ? `<b aria-hidden="true">${cls === 'bad' ? '!' : pend}</b>` : ''}`;
   el.title = s.status === 'error' ? s.error : s.at ? `Nube: ${txt.toLowerCase()} (${relTime(s.at)})` : txt;
   el.setAttribute('aria-label', 'Nube: ' + txt);
 }

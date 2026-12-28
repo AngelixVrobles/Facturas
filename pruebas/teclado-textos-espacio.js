@@ -267,6 +267,19 @@ const BIG = () => {
   check(await b.evaluate(() => getComputedStyle(document.querySelector('.top h1')).webkitLineClamp === '2'), 'el título de arriba usa a lo más 2 líneas');
   await b.screenshot({ path: path.join(OUT, 'telefono.png') });
 
+  // Donde el título es largo, la nube va en pequeño: subir un cambio o quedarse sin internet no mueve la pantalla.
+  await b.evaluate(() => document.querySelector('.tabs [data-tab="asistencia"]').click());
+  const alto = () => b.evaluate(() => Math.round(document.querySelector('.top').getBoundingClientRect().height));
+  const nubeDice = (c) => waitUntil(() => b.evaluate((x) => document.querySelector('#sync-chip').classList.contains(x), c), 12000);
+  const antes = await alto();
+  await b.context().setOffline(true);
+  await b.evaluate(() => RT.db.doc('settings/general').update({ prueba: 1 }));
+  const subir = await nubeDice('pend'), altoSubir = await alto();
+  const sin = await nubeDice('off'), altoSin = await alto();
+  check((await txt(b, '#title')) === 'Pase de lista' && subir && altoSubir === antes, 'en el pase de lista, con algo por subir, el encabezado mide lo mismo (' + altoSubir + ' y ' + antes + ' px)');
+  check(sin && altoSin === antes && (await b.getAttribute('#sync-chip', 'aria-label')) === 'Nube: Sin internet', 'y sin internet también (la nube sale tachada y se lo dice al lector de pantalla)');
+  await b.context().setOffline(false);
+
   console.log('problemas:', problems.length ? problems : 'ninguno');
   await browser.close();
   app.close(); nube.close();
