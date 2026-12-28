@@ -4903,8 +4903,7 @@ function wcamStop() {
 }
 const wcamFallback = (kind) => { const i = $(kind === 'photo' ? '#wc-photo-in' : '#wc-video-in'); if (i) i.click(); };
 async function wcamOpen(id, kind) {
-  const box = $('#wc-cam');
-  if (!box) return;
+  if (!$('#wc-cam')) return;
   wcamStop();
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || (kind === 'video' && typeof MediaRecorder === 'undefined')) { wcamFallback(kind); return; }
   let stream;
@@ -4916,7 +4915,10 @@ async function wcamOpen(id, kind) {
     wcamFallback(kind);
     return;
   }
-  if (!$('#wc-cam')) { for (const t of stream.getTracks()) t.stop(); return; }
+  // Mientras la cámara abría, la ficha se pudo actualizar, cerrar o cambiar por la de otra persona.
+  const box = $('#wc-cam');
+  if (!box || !S.sheet || S.sheet.id !== id) { for (const t of stream.getTracks()) t.stop(); return; }
+  wcamStop();
   wcam = { stream, kind, id };
   const card = $('.wcard'); if (card) card.classList.add('cam-on');
   box.hidden = false;
@@ -5006,7 +5008,9 @@ async function saveWorkerMedia(id, kind, blob, secs, src = 'camara') {
     const now = new Date().toISOString(), by = (S.settings && S.settings.preparedBy) || '';
     const upd = kind === 'photo' ? { photoId: up.id, photoAt: now, photoBy: by, photoSrc: src } : { videoId: up.id, videoAt: now, videoBy: by, videoType: up.contentType, videoSecs: isNum(secs) ? secs : null, videoBytes: up.sizeBytes, videoSrc: src };
     if (!(await write(() => db.doc('workers/' + id).update(upd), kind === 'photo' ? 'Foto guardada' : 'Video guardado'))) return;
-    setTimeout(() => { if (S.sheet && S.sheet.type === 'wcard' && S.sheet.id === id) openWorkerCard(id, S.sheet.back); }, 200);
+    // La ficha se actualiza con lo que se guardó; si ya abrieron la cámara otra vez, cuando la cierren.
+    const show = () => { if (!S.sheet || S.sheet.type !== 'wcard' || S.sheet.id !== id) return; if (wcam) setTimeout(show, 300); else openWorkerCard(id, S.sheet.back); };
+    setTimeout(show, 200);
   } catch (e) { console.error(e); toast(kind === 'photo' ? 'No se pudo guardar la foto.' : 'No se pudo guardar el video.'); }
 }
 async function newAttSheet() {

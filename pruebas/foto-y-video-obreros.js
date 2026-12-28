@@ -45,6 +45,16 @@ const sheetTxt = (page) => txt(page, '.sheet');
 const pad = (n) => String(n).padStart(2, '0');
 const now = new Date(), TODAY = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id === id);
+const camHold = (page) => page.evaluate(() => { window.__espera = new Promise((r) => { window.__abre = () => { window.__espera = null; r(); }; }); });
+const camGo = (page) => page.evaluate(() => window.__abre());
+const camOff = (page) => page.evaluate(() => window.__streams.every((s) => s.getTracks().every((t) => t.readyState === 'ended')));
+// La cámara abierta con su botón («cam-shot» para la foto, «cam-rec» para el video) y con imagen.
+const camSeen = (page, act, ms = 10000) => page.waitForFunction((a) => { const v = document.querySelector('#cam-v'); return !!document.querySelector(`[data-act="${a}"]`) && !!v && v.videoWidth > 0; }, act, { timeout: ms }).then(() => true).catch(() => false);
+// Toca un botón de la ficha en cuanto se guarda la foto o el video, antes de que la ficha se actualice.
+const tapWhenSaved = (page, id, key, act) => page.evaluate(async ([i, k, a]) => {
+  for (let n = 0; n < 1500; n++) { const x = (await RT.db.doc('workers/' + i).get()).data(); if (x && x[k]) break; await new Promise((r) => setTimeout(r, 10)); }
+  document.querySelector(`.wcard [data-act="${a}"]`).click();
+}, [id, key, act]);
 
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -55,11 +65,12 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error' && !/404|Failed to fetch|net::/.test(m.text())) problems.push('consola: ' + m.text()); });
   page.on('pageerror', (e) => problems.push('error de página: ' + e.message));
-  // Para saber si la cámara queda apagada: se anotan los streams que se abren.
+  // Para saber si la cámara queda apagada: se anotan los streams que se abren. Y para una cámara que tarda en abrir, como la
+  // de un teléfono: con __espera no abre hasta que la prueba la suelta.
   await page.addInitScript(() => {
     window.__streams = [];
     const md = navigator.mediaDevices;
-    if (md && md.getUserMedia) { const orig = md.getUserMedia.bind(md); md.getUserMedia = async (c) => { const s = await orig(c); window.__streams.push(s); return s; }; }
+    if (md && md.getUserMedia) { const orig = md.getUserMedia.bind(md); md.getUserMedia = async (c) => { if (window.__espera) await window.__espera; const s = await orig(c); window.__streams.push(s); return s; }; }
   });
   await page.goto(BASE);
   await page.waitForSelector('.empty h2');
@@ -91,18 +102,21 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
   await page.waitForFunction(() => { const v = document.querySelector('#cam-v'); return v && v.videoWidth > 0; }, null, { timeout: 10000 });
   await page.screenshot({ path: path.join(OUT, 'camara.png') });
   check(await page.locator('.wcard [data-act="w-photo"]').isHidden() && await page.isVisible('[data-act="cam-shot"]'), 'con la cámara abierta solo hay un botón para tomar la foto');
+  await camHold(page);
   await page.click('[data-act="cam-shot"]');
+  await tapWhenSaved(page, I.w.Marino, 'photoId', 'w-video');
   let w = await waitUntil(async () => { const x = await wdoc(page, I.w.Marino); return x.photoId ? x : null; }, 8000);
   check(w && w.photoId && w.photoBy === 'A. Robles' && w.photoAt.slice(0, 10) === new Date(w.photoAt).toISOString().slice(0, 10), 'la foto se guarda con la fecha y quién la tomó');
   const ph = await page.evaluate(async (id) => { const b = await RT.assets.get(id); return { type: b.type, size: b.size }; }, w.photoId);
   check(ph.type === 'image/jpeg' && ph.size > 1000 && ph.size < 120000, `la foto es un JPG pequeño (${ph.size} bytes)`);
-  check(await page.evaluate(() => window.__streams.every((s) => s.getTracks().every((t) => t.readyState === 'ended'))), 'después de la foto la cámara queda apagada');
+  check(await camOff(page), 'después de la foto la cámara queda apagada');
   await page.waitForSelector('.wcard img.wc-photo');
   check(/Foto del \d+ \w+ de \d{4} por A\. Robles/.test(await txt(page, '.wcard')), 'la ficha muestra la foto con su fecha');
 
-  // 3) El video diciendo su nombre: grabar y parar.
-  await page.click('[data-act="w-video"]');
-  await page.waitForFunction(() => { const v = document.querySelector('#cam-v'); return v && v.videoWidth > 0; }, null, { timeout: 10000 });
+  // 3) El video diciendo su nombre: grabar y parar. Se tocó apenas se guardó la foto, y la ficha se actualizó mientras la
+  //    cámara abría.
+  await camGo(page);
+  check(await camSeen(page, 'cam-rec') && await page.isVisible('.wcard img.wc-photo'), 'tocar «Grabar el video» apenas se guarda la foto: la cámara sale, aunque la ficha se actualice mientras abre');
   await page.click('#cam-rec-btn');
   await page.waitForSelector('#cam-time:not([hidden])');
   check(/Grabando/.test(await txt(page, '#cam-time')) && (await txt(page, '#cam-rec-btn')) === 'Parar', 'al grabar dice «Grabando» con los segundos y el botón cambia a «Parar»');
@@ -115,7 +129,7 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
   const vinfo = await page.waitForFunction(() => { const v = document.querySelector('#wc-video'); return v && v.src && v.readyState >= 1 ? { src: v.src.slice(0, 5), dur: v.duration } : null; }, null, { timeout: 10000 }).then((h) => h.jsonValue()).catch(() => null);
   check(vinfo && vinfo.src === 'blob:', 'la ficha muestra el video para verlo');
   check(/Grabado el \d+ \w+ de \d{4} por A\. Robles · \d s/.test(await txt(page, '.wcard')), 'dice cuándo y quién lo grabó');
-  check(await page.evaluate(() => window.__streams.every((s) => s.getTracks().every((t) => t.readyState === 'ended'))), 'después del video la cámara y el micrófono quedan apagados');
+  check(await camOff(page), 'después del video la cámara y el micrófono quedan apagados');
   await page.screenshot({ path: path.join(OUT, 'ficha.png') });
 
   // 4) «Siguiente sin foto o video» y el video que se para solo a los 8 segundos.
@@ -125,16 +139,31 @@ const wdoc = async (page, id) => (await docs(page, 'workers')).find((w) => w.id 
   await page.click('[data-act="w-video"]');
   await page.waitForFunction(() => { const v = document.querySelector('#cam-v'); return v && v.videoWidth > 0; }, null, { timeout: 10000 });
   await page.click('#cam-rec-btn');
+  await tapWhenSaved(page, I.w.Matias, 'videoId', 'w-photo');
   w = await waitUntil(async () => { const x = await wdoc(page, I.w.Matias); return x.videoId ? x : null; }, 15000);
   check(w && w.videoSecs >= 7 && w.videoSecs <= 9, `si no lo paran, se para solo a los 8 segundos (${w && w.videoSecs} s)`);
 
-  // 5) Si la cámara se cierra a mitad, se apaga.
-  await page.waitForSelector('[data-act="w-photo"]');
-  await page.click('[data-act="w-photo"]');
-  await page.waitForFunction(() => { const v = document.querySelector('#cam-v'); return v && v.videoWidth > 0; }, null, { timeout: 10000 });
+  // 5) Con la cámara ya abierta otra vez, la ficha espera para actualizarse; si se pasa a otra persona o se cierra a mitad, la
+  //    cámara se apaga.
+  const again = await camSeen(page, 'cam-shot');
+  await page.waitForTimeout(800);
+  check(again && await camSeen(page, 'cam-shot', 1000) && !(await camOff(page)), 'la cámara que se abrió apenas se guardó el video sigue abierta');
+  await page.click('[data-act="cam-cancel"]');
+  check(await page.waitForSelector('.wcard #wc-video', { timeout: 5000 }).then(() => true).catch(() => false) && await camOff(page), 'al cancelarla, la ficha se actualiza con el video y la cámara se apaga');
+  await camHold(page);
+  await page.click('.wcard [data-act="w-photo"]');
+  await page.click('.sheet-f [data-act="w-card"]');
+  await page.waitForFunction(() => /Teofilo Camilo/.test(document.querySelector('.sheet-h').textContent));
+  const nCam = await page.evaluate(() => window.__streams.length);
+  await camGo(page);
+  await page.waitForFunction((n) => window.__streams.length > n, nCam, { timeout: 10000 });
+  await settle(page, 300);
+  check(await camOff(page) && !(await page.$('#cam-v')), 'si mientras abre se pasa a otra persona, la cámara se apaga y no sale en la ficha de la otra');
+  await page.click('.wcard [data-act="w-photo"]');
+  await camSeen(page, 'cam-shot');
   await page.click('.sheet-h [data-act="sheet-close"]');
   await settle(page, 300);
-  check(await page.evaluate(() => window.__streams.every((s) => s.getTracks().every((t) => t.readyState === 'ended'))), 'al cerrar la ficha con la cámara abierta, la cámara se apaga');
+  check(await camOff(page), 'al cerrar la ficha con la cámara abierta, la cámara se apaga');
 
   // 6) Si la app no puede abrir la cámara, se usa la del teléfono (elegir archivo).
   await page.evaluate(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); });
