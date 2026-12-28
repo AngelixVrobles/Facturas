@@ -4629,8 +4629,8 @@ function attPeriodLabel(sh) {
   const mon = (d) => d.toLocaleDateString('es-DO', { month: 'short' }).replace('.', '');
   return a.getMonth() === b.getMonth() ? `Del ${a.getDate()} al ${b.getDate()} de ${mon(b)} de ${b.getFullYear()}` : `Del ${a.getDate()} de ${mon(a)} al ${b.getDate()} de ${mon(b)} de ${b.getFullYear()}`;
 }
-// Lo que cuenta un día según las marcas y las reglas. Si ese día se trabajó medio día, todo cuenta la mitad.
-function attDayValue(m, R, dow, half) {
+// Lo que vale un día según las marcas y las reglas. Si ese día se trabajó medio día, todo cuenta la mitad.
+function attFullValue(m, R, dow, half) {
   if (!m || !m.e) return null;
   if (m.e === 'x') return 0;
   let v = m.s === 'c' ? R.corrido : m.s === 'cc' ? R.corridoFull : m.s === 'x' ? R.leftEarly : 1;
@@ -4641,6 +4641,19 @@ function attDayValue(m, R, dow, half) {
   if (half) v *= 0.5;
   return Math.max(0, round2(v));
 }
+// Los andamios son de uno de los socios, y él les paga a los obreros los días que trabajan en ellos. Ese día se marca como
+// cualquier otro (a qué hora llegó, si estaba) y «And» lo saca de la nómina, entero o la mitad: queda anotado quién estuvo y
+// qué día, para que se pague una sola vez y por quien le toca.
+const ATT_AND = { all: 1, half: 0.5 };
+const attAndPart = (m) => (m && m.e && m.e !== 'x' ? ATT_AND[m.a] || 0 : 0);
+const attAndValue = (m, R, dow, half) => round2((attFullValue(m, R, dow, half) || 0) * attAndPart(m));
+// Lo que cuenta ese día en la nómina.
+function attDayValue(m, R, dow, half) {
+  const v = attFullValue(m, R, dow, half);
+  return v === null ? null : round2(v - attAndValue(m, R, dow, half));
+}
+// «jueves 17 dic y viernes 18 dic (medio día)»: qué días estuvo en los andamios, y cuánto si no fue el día entero.
+const andTxt = (at, from) => listY(Object.entries(at || {}).map(([k, v]) => nomDay(addDays(from, Number(k))) + (v === 1 ? '' : v === 0.5 ? ' (medio día)' : ` (${fmtDays(v)})`)), 99);
 // Días de medio día de la planilla (por ejemplo, un feriado en que se trabaja hasta el mediodía).
 const attHalf = (sh, k) => !!(sh && sh.half && sh.half[k]);
 const attIdxOf = (sh, iso) => Math.round((ymd(iso) - ymd(sh.start)) / 864e5);
@@ -4650,13 +4663,14 @@ let attPend = null, attTimer = 0, attJustMade = '';
 const attMarks = (sh) => (attPend && attPend.id === sh.id ? attPend.marks : sh.marks || {});
 const attSurprise = (sh) => (attPend && attPend.id === sh.id ? attPend.surprise : sh.surprise || {});
 function attTotals(sh, wid, R) {
-  const t = { days: 0, worked: 0, late: 0, absent: 0, surpriseMiss: 0, corrido: 0, corridoFull: 0, leftEarly: 0, noExit: 0 };
+  const t = { days: 0, worked: 0, late: 0, absent: 0, surpriseMiss: 0, corrido: 0, corridoFull: 0, leftEarly: 0, noExit: 0, and: 0, andAt: {} };
   const ms = attMarks(sh)[wid] || {};
   const today = todayISO();
   for (let k = 0; k < attLen(sh); k++) {
     const m = ms[k];
     if (!m || !m.e) continue;
     t.days = round2(t.days + attDayValue(m, R, attDow(sh, k), attHalf(sh, k)));
+    if (attAndPart(m)) { t.andAt[k] = attAndValue(m, R, attDow(sh, k), attHalf(sh, k)); t.and = round2(t.and + t.andAt[k]); }
     if (m.e !== 'x') t.worked++;
     if (m.e === 't') t.late++;
     if (m.e === 'x') t.absent++;
@@ -4664,7 +4678,7 @@ function attTotals(sh, wid, R) {
     if (m.s === 'c') t.corrido++;
     if (m.s === 'cc') t.corridoFull++;
     if (m.s === 'x') t.leftEarly++;
-    if (m.e !== 'x' && !m.s && attDate(sh, k) < today) t.noExit++;
+    if (m.e !== 'x' && !m.s && attAndPart(m) < 1 && attDate(sh, k) < today) t.noExit++;
   }
   return t;
 }
@@ -4736,22 +4750,23 @@ function renderAsistencia(D) {
   const dayDate = ymd(attDate(sh, k));
   const ptime = surprise[k] || '';
   const list = rows.map((w) => {
-    const m = (marks[w.id] || {})[k] || {};
+    const m = (marks[w.id] || {})[k] || {}, and = attAndPart(m);
     const v = attDayValue(m, R, attDow(sh, k), attHalf(sh, k));
-    return `<div class="att-row"><div class="att-who">${wAvatarHTML(w)}<b>${esc(w.name)}</b><small>${esc(w.role || '')}${w.active === false ? ' · ya no trabaja aquí' : ''}</small><span class="att-val${v === null ? ' empty' : ''}">${v === null ? '—' : fmtDays(v)}</span></div>
-      <div class="att-marks"><div class="att-g" role="group" aria-label="Entrada"><span>E</span>${markBtns(w.id, 'e', ATT_E, m.e, dis)}</div><div class="att-g" role="group" aria-label="Pase sorpresa"><span>P</span>${markBtns(w.id, 'p', ATT_P, m.p, dis)}</div><div class="att-g" role="group" aria-label="Salida"><span>S</span>${markBtns(w.id, 's', ATT_S, m.s, dis)}</div></div></div>`;
+    return `<div class="att-row"><div class="att-who">${wAvatarHTML(w)}<b>${esc(w.name)}</b><small>${esc(w.role || '')}${w.active === false ? ' · ya no trabaja aquí' : ''}</small><button type="button" class="am am-and" data-act="att-and" data-w="${esc(w.id)}" data-v="${and ? '' : 'all'}" aria-pressed="${!!and}" aria-label="And: ${esc(w.name)} trabajó en los andamios"${dis}>And</button><span class="att-val${v === null ? ' empty' : ''}">${v === null ? '—' : fmtDays(v)}</span></div>
+      <div class="att-marks"><div class="att-g" role="group" aria-label="Entrada"><span>E</span>${markBtns(w.id, 'e', ATT_E, m.e, dis)}</div><div class="att-g" role="group" aria-label="Pase sorpresa"><span>P</span>${markBtns(w.id, 'p', ATT_P, m.p, dis)}</div><div class="att-g" role="group" aria-label="Salida"><span>S</span>${markBtns(w.id, 's', ATT_S, m.s, dis)}</div></div>${and ? `
+      <div class="att-and"><span>En los andamios: lo paga el socio</span><div class="seg att-jornada" role="group" aria-label="Cuánto estuvo ${esc(w.name)} en los andamios">${[['all', 'Todo el día'], ['half', 'Medio día']].map(([a, l]) => `<button type="button" data-act="att-and" data-w="${esc(w.id)}" data-v="${a}" aria-pressed="${m.a === a}"${dis}><span>${l}</span></button>`).join('')}</div></div>` : ''}</div>`;
   }).join('');
   const tots = rows.map((w) => ({ w, t: attTotals(sh, w.id, R) }));
   const payOf = (x) => (isNum(x.w.pay) ? round2(x.t.days * x.w.pay) : null);
   const totalPay = round2(tots.reduce((s, x) => s + (payOf(x) || 0), 0));
   const totalDays = round2(tots.reduce((s, x) => s + x.t.days, 0));
   const noExit = tots.reduce((s, x) => s + x.t.noExit, 0);
-  const sumRows = tots.map((x) => `<tr><td><span class="pname">${esc(x.w.name)}</span><small class="att-sub">${esc([x.t.late ? plural(x.t.late, 'tarde', 'tardes') : '', x.t.absent ? plural(x.t.absent, 'falta', 'faltas') : '', x.t.surpriseMiss ? `${x.t.surpriseMiss} sin estar en el pase` : '', x.t.corrido ? `${x.t.corrido} C` : '', x.t.corridoFull ? `${x.t.corridoFull} de 1½` : '', x.t.leftEarly ? `${x.t.leftEarly} se fue antes` : ''].filter(Boolean).join(' · '))}</small></td><td class="num">${fmtDays(x.t.days)}</td><td class="num">${payOf(x) === null ? '—' : esc(money(payOf(x)))}</td></tr>`).join('');
+  const sumRows = tots.map((x) => `<tr><td><span class="pname">${esc(x.w.name)}</span><small class="att-sub">${esc([x.t.late ? plural(x.t.late, 'tarde', 'tardes') : '', x.t.absent ? plural(x.t.absent, 'falta', 'faltas') : '', x.t.surpriseMiss ? `${x.t.surpriseMiss} sin estar en el pase` : '', x.t.corrido ? `${x.t.corrido} C` : '', x.t.corridoFull ? `${x.t.corridoFull} de 1½` : '', x.t.leftEarly ? `${x.t.leftEarly} se fue antes` : '', x.t.and ? `${nomDays(x.t.and)} en andamios` : ''].filter(Boolean).join(' · '))}</small></td><td class="num">${fmtDays(x.t.days)}</td><td class="num">${payOf(x) === null ? '—' : esc(money(payOf(x)))}</td></tr>`).join('');
   const ruleTxt = [R.late ? `T descuenta ${fmtDays(R.late)} día` : 'T no descuenta', R.surpriseMiss ? `x en el pase descuenta ${fmtDays(R.surpriseMiss)} día` : 'x en el pase no descuenta', `x en la salida cuenta ${fmtDays(R.leftEarly)}`, `C cuenta ${fmtDays(R.corrido)}`, `1½ cuenta ${fmtDays(R.corridoFull)}`, R.saturday !== 1 ? `el sábado vale ${fmtDays(R.saturday)}` : '', R.sunday !== 1 ? `el domingo vale ${fmtDays(R.sunday)}` : ''].filter(Boolean).join(' · ');
   // En la computadora: la quincena entera como la planilla de papel (obreros por días); tocando un día se marca abajo.
   const nDays = attLen(sh);
   const cellMark = (m) => (!m || !m.e ? '' : m.e === 'x' ? 'x' : [ATT_SHOW[m.e] || '', m.p ? ATT_SHOW[m.p] || '' : '·', m.s ? ATT_SHOW[m.s] || '' : '·'].join('\u2009'));
-  const plan = wide() && rows.length ? `<div class="card att-plan"><div class="att-plan-in"><table class="tbl att-tbl"><colgroup><col class="w-aname">${'<col>'.repeat(nDays)}<col class="w-adays"><col class="w-apay"></colgroup><thead><tr><th><span class="th-txt">Obrero</span></th>${Array.from({ length: nDays }, (_, j) => { const d = ymd(attDate(sh, j)); return `<th class="att-h${j === k ? ' on' : ''}${attDate(sh, j) === todayISO() ? ' today' : ''}"><button type="button" class="th-sort" data-act="att-day" data-k="${j}" aria-pressed="${j === k}">${DOW[d.getDay()]} <b>${d.getDate()}</b>${attHalf(sh, j) ? ' <i class="att-half-mk" title="Medio día">½</i>' : ''}</button></th>`; }).join('')}<th class="r"><span class="th-txt">Días</span></th><th class="r"><span class="th-txt">Pago</span></th></tr></thead><tbody>${tots.map((x) => `<tr><td class="c-aname"><div class="aname-in">${wAvatarHTML(x.w, 'sm')}<div><b>${esc(x.w.name)}</b><small>${esc(x.w.role || '')}</small></div></div></td>${Array.from({ length: nDays }, (_, j) => { const m = (marks[x.w.id] || {})[j]; const v = attDayValue(m, R, attDow(sh, j), attHalf(sh, j)); return `<td class="att-c${j === k ? ' on' : ''}${m && m.e === 'x' ? ' abs' : ''}" data-act="att-day" data-k="${j}"><span>${esc(cellMark(m))}</span>${v === null ? '' : `<small>${esc(fmtDays(v))}</small>`}</td>`; }).join('')}<td class="r mono">${esc(fmtDays(x.t.days))}</td><td class="r mono">${isNum(payOf(x)) ? esc(money(payOf(x))) : '—'}</td></tr>`).join('')}</tbody></table></div><p class="usage">En cada día: entrada · pase sorpresa · salida, y lo que cuenta. Toca un día para marcarlo abajo.</p></div>` : '';
+  const plan = wide() && rows.length ? `<div class="card att-plan"><div class="att-plan-in"><table class="tbl att-tbl"><colgroup><col class="w-aname">${'<col>'.repeat(nDays)}<col class="w-adays"><col class="w-apay"></colgroup><thead><tr><th><span class="th-txt">Obrero</span></th>${Array.from({ length: nDays }, (_, j) => { const d = ymd(attDate(sh, j)); return `<th class="att-h${j === k ? ' on' : ''}${attDate(sh, j) === todayISO() ? ' today' : ''}"><button type="button" class="th-sort" data-act="att-day" data-k="${j}" aria-pressed="${j === k}">${DOW[d.getDay()]} <b>${d.getDate()}</b>${attHalf(sh, j) ? ' <i class="att-half-mk" title="Medio día">½</i>' : ''}</button></th>`; }).join('')}<th class="r"><span class="th-txt">Días</span></th><th class="r"><span class="th-txt">Pago</span></th></tr></thead><tbody>${tots.map((x) => `<tr><td class="c-aname"><div class="aname-in">${wAvatarHTML(x.w, 'sm')}<div><b>${esc(x.w.name)}</b><small>${esc(x.w.role || '')}</small></div></div></td>${Array.from({ length: nDays }, (_, j) => { const m = (marks[x.w.id] || {})[j]; const v = attDayValue(m, R, attDow(sh, j), attHalf(sh, j)), a = attAndPart(m); return `<td class="att-c${j === k ? ' on' : ''}${m && m.e === 'x' ? ' abs' : ''}" data-act="att-day" data-k="${j}"><span>${esc(cellMark(m))}</span>${v === null ? '' : `<small>${a === 1 ? '' : esc(fmtDays(v))}${a ? `${a === 1 ? '' : ' '}<b class="and">And</b>` : ''}</small>`}</td>`; }).join('')}<td class="r mono">${esc(fmtDays(x.t.days))}</td><td class="r mono">${isNum(payOf(x)) ? esc(money(payOf(x))) : '—'}</td></tr>`).join('')}</tbody></table></div><p class="usage">En cada día: entrada · pase sorpresa · salida, y lo que cuenta.${tots.some((x) => x.t.and) ? ' And = estuvo en los andamios.' : ''} Toca un día para marcarlo abajo.</p></div>` : '';
   el.innerHTML = chips + bar + `
     <div class="card att-head">
       <div class="att-period"><button type="button" class="icon-btn" data-act="att-prev" aria-label="Quincena anterior"${idx < sheets.length - 1 ? '' : ' disabled'}>‹</button><b>${esc(attPeriodLabel(sh))}</b><button type="button" class="icon-btn" data-act="att-next" aria-label="Quincena siguiente"${idx > 0 ? '' : ' disabled'}>›</button></div>
@@ -4768,9 +4783,9 @@ function renderAsistencia(D) {
     ${rows.length ? `<div class="att-list">${list}</div>` : '<div class="empty"><p>Esta planilla no tiene obreros. Agrégalos en <b>Obreros</b>.</p></div>'}
     ${rows.length ? attJobsHTML(sh, k, edit) : ''}
     ${attNomHTML(sh, edit)}
-    ${rows.length ? `<div class="card"><h2>Resumen de la quincena</h2>${noExit ? `<div class="msg warn">${ICON.alert}<span>${plural(noExit, 'día tiene', 'días tienen')} la entrada marcada pero no la salida; cuentan como día completo hasta que la marques.</span></div>` : ''}<div class="table-wrap"><table class="sum"><thead><tr><th>Obrero</th><th class="num">Días</th><th class="num">Pago</th></tr></thead><tbody>${sumRows}</tbody><tfoot><tr><td>Total</td><td class="num">${fmtDays(totalDays)}</td><td class="num">${esc(money(totalPay))}</td></tr></tfoot></table></div>
+    ${rows.length ? `<div class="card" id="att-sum"><h2>Resumen de la quincena</h2>${noExit ? `<div class="msg warn">${ICON.alert}<span>${plural(noExit, 'día tiene', 'días tienen')} la entrada marcada pero no la salida; cuentan como día completo hasta que la marques.</span></div>` : ''}<div class="table-wrap"><table class="sum"><thead><tr><th>Obrero</th><th class="num">Días</th><th class="num">Pago</th></tr></thead><tbody>${sumRows}</tbody><tfoot><tr><td>Total</td><td class="num">${fmtDays(totalDays)}</td><td class="num">${esc(money(totalPay))}</td></tr></tfoot></table></div>
       <div class="actions"><button type="button" class="btn" data-act="att-xlsx">${ICON.sheet} Excel</button><button type="button" class="btn" data-act="att-pdf">${ICON.down} PDF de la planilla</button><button type="button" class="btn ghost" data-act="att-blank">Planilla en blanco para imprimir</button></div>
-      <p class="usage">${attHalfDays(sh).length ? `Medio día: ${esc(attHalfDays(sh).map((j) => { const d = ymd(attDate(sh, j)); return DOW_LONG[d.getDay()] + ' ' + d.getDate(); }).join(', '))}. ` : ''}${esc(ruleTxt)}. Se cambian en <b>Reglas</b>.</p></div>` : ''}`;
+      <p class="usage">${attHalfDays(sh).length ? `Medio día: ${esc(attHalfDays(sh).map((j) => { const d = ymd(attDate(sh, j)); return DOW_LONG[d.getDay()] + ' ' + d.getDate(); }).join(', '))}. ` : ''}${esc(ruleTxt)}. Se cambian en <b>Reglas</b>.</p>${tots.some((x) => x.t.and) ? `<p class="usage">En los andamios: ${esc(tots.filter((x) => x.t.and).map((x) => `${x.w.name}, ${andTxt(x.t.andAt, sh.start)}`).join('; '))}. Esos días no suman aquí: los paga el socio dueño de los andamios.</p>` : ''}</div>` : ''}`;
 }
 // Obreros de la obra: se anotan una vez; los que se van quedan en las planillas viejas.
 function openWorkers() {
@@ -5155,9 +5170,22 @@ function attMark(wid, f, v) {
   attEdit(sh, (marks) => {
     const day = ((marks[wid] = marks[wid] || {})[k] = { ...(marks[wid][k] || {}) });
     day[f] = day[f] === v ? '' : v;
-    // Si no vino, no hay pase ni salida.
+    // Si no vino, no hay pase ni salida (ni andamios).
     if (f === 'e' && day.e === 'x') { day.p = ''; day.s = ''; }
+    if (f === 'e' && (!day.e || day.e === 'x')) delete day.a;
     if ((f === 'p' || f === 's') && day[f] && !day.e) day.e = 'ok';
+  });
+}
+// «And»: ese día trabajó en los andamios (`all`, todo el día; `half`, la mitad; vacío, no).
+function attAnd(wid, v) {
+  const { sh } = attCurrent(derive());
+  if (!sh || !canEdit()) return;
+  const k = S.attDay;
+  attEdit(sh, (marks) => {
+    const day = ((marks[wid] = marks[wid] || {})[k] = { ...(marks[wid][k] || {}) });
+    if (!v) { delete day.a; return; }
+    day.a = v;
+    if (!day.e || day.e === 'x') day.e = 'ok'; // quien estuvo en los andamios, vino
   });
 }
 function attAll(f) {
@@ -5212,7 +5240,7 @@ function openAttRules() {
   const sel = (id, label, opts, v) => `<div class="field full"><label for="${id}">${label}</label><select id="${id}">${opts.map(([val, l]) => `<option value="${val}"${Number(val) === Number(v) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
   const ded = [['0', 'No se descuenta'], ['0.25', 'Se descuenta ¼ de día'], ['0.5', 'Se descuenta ½ día'], ['1', 'No se paga el día']];
   openSheet(`<form id="att-rules-form" autocomplete="off">${sheetHead('Reglas del pase de lista')}<div class="sheet-b">
-    <p class="hint">Así cuenta la app los días a pagar de cada obrero. Valen para todas las obras. Para un día de medio día (un feriado, por ejemplo), escoge <b>Medio día</b> en ese día de la planilla.</p>
+    <p class="hint">Así cuenta la app los días a pagar de cada obrero. Valen para todas las obras. Para un día de medio día (un feriado, por ejemplo), escoge <b>Medio día</b> en ese día de la planilla. A quien ese día trabajó en los andamios márcalo con <b>And</b>: no va en la nómina, porque lo paga el socio.</p>
     <div class="fields">
       ${sel('ar-late', 'Llegó después de la hora límite (T)', ded, R.late)}
       ${sel('ar-sm', 'No estaba en el pase sorpresa (x)', ded, R.surpriseMiss)}
@@ -5241,6 +5269,9 @@ function attWorkbook(sh, proj) {
   const h1 = [{ v: '', s: XS.head }, { v: '', s: XS.head }, { v: '', s: XS.head }], h2 = [{ v: 'No.', s: XS.head }, { v: 'Obrero', s: XS.head }, { v: 'Función', s: XS.head }];
   for (let k = 0; k < n; k++) { const d = ymd(attDate(sh, k)); h1.push({ v: `${DOW[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}${attHalf(sh, k) ? ' ½' : ''}`, s: XS.head }, { v: '', s: XS.head }, { v: '', s: XS.head }); h2.push({ v: 'E', s: XS.head }, { v: 'P', s: XS.head }, { v: 'S', s: XS.head }); }
   for (const x of ['Días a pagar', 'Pago por día', 'Total']) { h1.push({ v: '', s: XS.head }); h2.push({ v: x, s: XS.headR }); }
+  // Los días en los andamios no suman: van al lado, y sus casillas, sombreadas.
+  const ands = rows.map((w) => attTotals(sh, w.id, R)), and = ands.some((t) => t.and), AND = 'En los andamios (lo paga el socio)', andCell = (t) => ({ v: t.and ? `${nomDays(t.and)}: ${andTxt(t.andAt, sh.start)}` : '', s: XS.ind });
+  if (and) { h1.push({ v: '', s: XS.head }); h2.push({ v: AND, s: XS.headInd }); }
   g[3] = h1; g[4] = h2;
   let total = 0;
   rows.forEach((w, j) => {
@@ -5248,8 +5279,9 @@ function attWorkbook(sh, proj) {
     const pay = isNum(w.pay) ? round2(t.days * w.pay) : null;
     if (pay) total = round2(total + pay);
     const r = [{ v: j + 1, s: XS.int }, { v: w.name || '' }, { v: w.role || '' }];
-    for (let k = 0; k < n; k++) { const m = (marks[w.id] || {})[k] || {}; r.push({ v: ATT_SHOW[m.e] || '' }, { v: ATT_SHOW[m.p] || '' }, { v: ATT_SHOW[m.s] || '' }); }
+    for (let k = 0; k < n; k++) { const m = (marks[w.id] || {})[k] || {}, st = attAndPart(m) ? { s: XS.shade } : {}; r.push({ v: ATT_SHOW[m.e] || '', ...st }, { v: ATT_SHOW[m.p] || '', ...st }, { v: ATT_SHOW[m.s] || '', ...st }); }
     r.push({ v: t.days }, isNum(w.pay) ? { v: w.pay, s: XS.money } : { v: '' }, pay == null ? { v: '' } : { v: pay, s: XS.money });
+    if (and) r.push(andCell(t));
     g.push(r);
   });
   const pr = [{ v: '' }, { v: 'Hora del pase sorpresa', s: XS.bold }, { v: '' }];
@@ -5258,21 +5290,23 @@ function attWorkbook(sh, proj) {
   const tr = [{ v: '' }, { v: 'Total', s: XS.totLabel }, { v: '' }];
   for (let k = 0; k < n * 3 + 2; k++) tr.push({ v: '', s: XS.totBlank });
   tr.push({ v: total, s: XS.totMoney });
+  if (and) tr.push({ v: '', s: XS.totBlank });
   g.push(tr);
   g.push([]);
-  g.push([{ v: 'E: ✓ llegó a tiempo · T llegó después de la hora límite · x no vino.   P: ✓ estaba · x no estaba.   S: ✓ estaba a la salida · C siguió corrido sin almorzar y se fue antes · 1½ siguió corrido hasta la salida · x se fue antes.' + (attHalfDays(sh).length ? '   ½ = ese día se trabajó medio día y todo cuenta la mitad.' : ''), s: XS.muted }]);
-  const widths = [5, 24, 14, ...Array(n * 3).fill(3.6), 12, 13, 14];
+  g.push([{ v: 'E: ✓ llegó a tiempo · T llegó después de la hora límite · x no vino.   P: ✓ estaba · x no estaba.   S: ✓ estaba a la salida · C siguió corrido sin almorzar y se fue antes · 1½ siguió corrido hasta la salida · x se fue antes.' + (attHalfDays(sh).length ? '   ½ = ese día se trabajó medio día y todo cuenta la mitad.' : '') + (and ? '   Sombreado = ese día trabajó en los andamios: no se paga aquí, lo paga el socio.' : ''), s: XS.muted }]);
+  const widths = [5, 24, 14, ...Array(n * 3).fill(3.6), 12, 13, 14, ...(and ? [60] : [])];
   // Resumen para pagar.
   const rs = [...top];
   rs[4] = ['Obrero', 'Función', 'Días a pagar', 'Tardanzas', 'Faltas', 'No estaba en el pase', 'Se fue antes', 'C', '1½', 'Pago por día', 'Total'].map((v, j) => ({ v, s: j < 2 ? XS.head : XS.headR }));
+  if (and) rs[4].push({ v: AND, s: XS.headInd });
   rows.forEach((w) => {
     const t = attTotals(sh, w.id, R);
-    rs.push([{ v: w.name || '' }, { v: w.role || '' }, { v: t.days }, { v: t.late, s: XS.int }, { v: t.absent, s: XS.int }, { v: t.surpriseMiss, s: XS.int }, { v: t.leftEarly, s: XS.int }, { v: t.corrido, s: XS.int }, { v: t.corridoFull, s: XS.int }, isNum(w.pay) ? { v: w.pay, s: XS.money } : { v: '' }, isNum(w.pay) ? { v: round2(t.days * w.pay), s: XS.money } : { v: '' }]);
+    rs.push([{ v: w.name || '' }, { v: w.role || '' }, { v: t.days }, { v: t.late, s: XS.int }, { v: t.absent, s: XS.int }, { v: t.surpriseMiss, s: XS.int }, { v: t.leftEarly, s: XS.int }, { v: t.corrido, s: XS.int }, { v: t.corridoFull, s: XS.int }, isNum(w.pay) ? { v: w.pay, s: XS.money } : { v: '' }, isNum(w.pay) ? { v: round2(t.days * w.pay), s: XS.money } : { v: '' }, ...(and ? [andCell(t)] : [])]);
   });
-  rs.push([{ v: 'Total', s: XS.totLabel }, { v: '', s: XS.totBlank }, { v: round2(rows.reduce((s, w) => s + attTotals(sh, w.id, R).days, 0)), s: XS.totBlank }, ...Array(7).fill(0).map(() => ({ v: '', s: XS.totBlank })), { v: total, s: XS.totMoney }]);
+  rs.push([{ v: 'Total', s: XS.totLabel }, { v: '', s: XS.totBlank }, { v: round2(rows.reduce((s, w) => s + attTotals(sh, w.id, R).days, 0)), s: XS.totBlank }, ...Array(7).fill(0).map(() => ({ v: '', s: XS.totBlank })), { v: total, s: XS.totMoney }, ...(and ? [{ v: '', s: XS.totBlank }] : [])]);
   const footer = `&L${(st.company || 'Pase de lista').replace(/&/g, '&&')}&C${('Pase de lista ' + proj.name).replace(/&/g, '&&')}&RPágina &P de &N`;
   return buildXlsx([
-    { name: 'Resumen', xml: sheetXml(rs, { widths: [26, 14, 12, 11, 9, 13, 12, 6, 6, 13, 15], selected: true, landscape: true, footer }) },
+    { name: 'Resumen', xml: sheetXml(rs, { widths: [26, 14, 12, 11, 9, 13, 12, 6, 6, 13, 15, ...(and ? [60] : [])], selected: true, landscape: true, footer }) },
     { name: 'Planilla', xml: sheetXml(g, { widths, freeze: 5, landscape: true, fitWidth: 1, footer }) },
   ], { title: 'Pase de lista - ' + proj.name, creator: st.preparedBy || 'Facturas de Proyectos', names: [] });
 }
@@ -5286,14 +5320,16 @@ async function attPdf(sh, proj, blank) {
   out.setCreator(PDF_CREATOR);
   const R = attRules();
   const W = 792, H = 612, M = 24;
-  const ink = rgb(0.08, 0.11, 0.16), grey = rgb(0.38, 0.42, 0.48), line = rgb(0.55, 0.58, 0.63), band = rgb(0.92, 0.93, 0.95);
+  const ink = rgb(0.08, 0.11, 0.16), grey = rgb(0.38, 0.42, 0.48), line = rgb(0.55, 0.58, 0.63), band = rgb(0.92, 0.93, 0.95), navy = rgb(0.137, 0.255, 0.353);
   const n = attLen(sh);
   const people = attSheetWorkers(sh);
   const rows = blank ? [...people, ...Array(Math.max(0, 17 - people.length)).fill(null)] : people;
   const marks = blank ? {} : attMarks(sh), surprise = blank ? {} : attSurprise(sh);
-  const cNo = 16, cName = 96, cRole = 56, cTot = blank ? 0 : 82;
+  // Si alguien estuvo en los andamios, las filas van un poco más altas (debajo de sus marcas sale «And») y hay una columna más.
+  const and = !blank && people.some((w) => attTotals(sh, w.id, R).and), cAnd = and ? 26 : 0;
+  const cNo = 16, cName = 96, cRole = 56, cTot = (blank ? 0 : 82) + cAnd;
   const dayW = (W - 2 * M - cNo - cName - cRole - cTot) / n, cw = dayW / 3;
-  const rowH = 15, headH = 28;
+  const rowH = and ? 20 : 15, up = rowH - 15, headH = 28;
   const T = (pg, s, x, y, size, f = font, color = ink) => pg.drawText(pdfSafe(s), { x, y, size, font: f, color });
   const C = (pg, s, cx, y, size, f = font, color = ink) => { const t = pdfSafe(s); pg.drawText(t, { x: cx - f.widthOfTextAtSize(t, size) / 2, y, size, font: f, color }); };
   const fit = (s, f, size, w) => { let t = pdfSafe(s); while (t.length > 1 && f.widthOfTextAtSize(t, size) > w) t = t.slice(0, -1); return t; };
@@ -5322,12 +5358,15 @@ async function attPdf(sh, proj, blank) {
       ['E', 'P', 'S'].forEach((l, j) => C(pg, l, xDays + k * dayW + cw * j + cw / 2, top - 23, 6, font, grey));
     }
     if (!blank) { C(pg, 'Días', xTot + 15, top - 18, 7.5, bold); C(pg, 'Pago', xTot + 15 + 41, top - 18, 7.5, bold); }
+    if (and) C(pg, 'And', W - M - cAnd / 2, top - 18, 7.5, bold);
     const slice = rows.slice(start, start + perPage);
     let yy = top - headH;
+    for (let k = 0; k < n; k++) for (let q = 1; q < 3; q++) { const x = xDays + k * dayW + cw * q; pg.drawLine({ start: { x, y: yy + 9 }, end: { x, y: yy - slice.length * rowH }, thickness: 0.25, color: line, dashArray: [1, 1.5] }); }
     slice.forEach((w, j) => {
       const y1 = yy - rowH;
-      T(pg, String(start + j + 1), x0 + 3, y1 + 4.5, 7.5);
-      if (w) { T(pg, fit(w.name || '', bold, 7.5, cName - 5), x0 + cNo + 3, y1 + 4.5, 7.5, bold); T(pg, fit(w.role || '', font, 7, cRole - 5), x0 + cNo + cName + 3, y1 + 4.5, 7); }
+      const yt = y1 + 4.5 + up / 2;
+      T(pg, String(start + j + 1), x0 + 3, yt, 7.5);
+      if (w) { T(pg, fit(w.name || '', bold, 7.5, cName - 5), x0 + cNo + 3, yt, 7.5, bold); T(pg, fit(w.role || '', font, 7, cRole - 5), x0 + cNo + cName + 3, yt, 7); }
       if (w && !blank) {
         const ms = marks[w.id] || {};
         for (let k = 0; k < n; k++) {
@@ -5336,32 +5375,34 @@ async function attPdf(sh, proj, blank) {
             const v = m[f];
             if (!v) return;
             const cx = xDays + k * dayW + cw * q + cw / 2;
-            if (v === 'ok') check(pg, cx, y1 + 7.2); else C(pg, ATT_SHOW[v], cx, y1 + 4.5, v === 'cc' ? 5.6 : 7, bold);
+            if (v === 'ok') check(pg, cx, y1 + 7.2 + up); else C(pg, ATT_SHOW[v], cx, y1 + 4.5 + up, v === 'cc' ? 5.6 : 7, bold);
           });
+          if (attAndPart(m)) { pg.drawRectangle({ x: xDays + k * dayW + 1, y: y1 + 1, width: dayW - 2, height: 7.4, color: rgb(1, 1, 1) }); C(pg, attAndPart(m) < 1 ? '½ And' : 'And', xDays + k * dayW + dayW / 2, y1 + 2.6, 6.2, bold, navy); }
         }
         const t = attTotals(sh, w.id, R);
-        C(pg, fmtDays(t.days), xTot + 15, y1 + 4.5, 7.5, bold);
-        if (isNum(w.pay)) { const s = money(round2(t.days * w.pay)); T(pg, fit(s, font, 7, 50), W - M - 3 - font.widthOfTextAtSize(fit(s, font, 7, 50), 7), y1 + 4.5, 7); }
+        C(pg, fmtDays(t.days), xTot + 15, yt, 7.5, bold);
+        if (isNum(w.pay)) { const s = money(round2(t.days * w.pay)); T(pg, fit(s, font, 7, 50), W - M - cAnd - 3 - font.widthOfTextAtSize(fit(s, font, 7, 50), 7), yt, 7); }
+        if (t.and) C(pg, fmtDays(t.and), W - M - cAnd / 2, yt, 7.5, bold, navy);
       }
       pg.drawLine({ start: { x: x0, y: y1 }, end: { x: W - M, y: y1 }, thickness: 0.4, color: line });
       yy = y1;
     });
     // Hora del pase sorpresa.
-    const ys = yy - rowH;
+    const ys = yy - 15;
     T(pg, 'Hora del pase sorpresa', x0 + cNo + 3, ys + 4.5, 7.5, bold);
     for (let k = 0; k < n; k++) if (surprise[k]) C(pg, surprise[k], xDays + k * dayW + dayW / 2, ys + 4.5, 7.5, bold);
     pg.drawLine({ start: { x: x0, y: ys }, end: { x: W - M, y: ys }, thickness: 0.4, color: line });
     // Rejilla.
     const yb = ys;
     for (const x of [x0, x0 + cNo, x0 + cNo + cName, xDays, ...Array.from({ length: n }, (_, k) => xDays + (k + 1) * dayW), W - M]) pg.drawLine({ start: { x, y: top }, end: { x, y: yb }, thickness: 0.7, color: line });
-    for (let k = 0; k < n; k++) for (let q = 1; q < 3; q++) { const x = xDays + k * dayW + cw * q; pg.drawLine({ start: { x, y: top - headH + 9 }, end: { x, y: yb + rowH }, thickness: 0.25, color: line, dashArray: [1, 1.5] }); }
-    if (!blank) pg.drawLine({ start: { x: xTot + 30, y: top }, end: { x: xTot + 30, y: yb }, thickness: 0.5, color: line });
+    if (!blank) for (const x of [xTot + 30, ...(and ? [W - M - cAnd] : [])]) pg.drawLine({ start: { x, y: top }, end: { x, y: yb }, thickness: 0.5, color: line });
     pg.drawLine({ start: { x: x0, y: top }, end: { x: W - M, y: top }, thickness: 0.7, color: line });
     pg.drawLine({ start: { x: x0, y: top - headH }, end: { x: W - M, y: top - headH }, thickness: 0.7, color: line });
     let yl = yb - 14;
     T(pg, 'E: marca = llegó a tiempo · T = llegó después de la hora límite · x = no vino.     P: marca = estaba · x = no estaba.', M, yl, 7.5, font, grey);
     yl -= 10;
     T(pg, 'S: marca = estaba a la salida · C = siguió corrido sin almorzar y se fue antes (día completo) · 1½ = siguió corrido hasta la salida (día y medio) · x = se fue antes.', M, yl, 7.5, font, grey);
+    if (and || blank) { yl -= 10; T(pg, `And = ese día trabajó en los andamios: ${blank ? 'no va en la nómina, lo paga el socio' : 'no suma en «Días» ni en «Pago», lo paga el socio'}${and ? ' (½ And = solo medio día)' : ''}.`, M, yl, 7.5, font, grey); }
     if (start + perPage >= rows.length) {
       if (!blank) {
         const tot = round2(people.reduce((s, w) => s + (isNum(w.pay) ? round2(attTotals(sh, w.id, R).days * w.pay) : 0), 0));
@@ -5429,8 +5470,8 @@ const newKey = () => Date.now().toString(36) + Math.floor(Math.random() * 167961
 const nomDates = (l) => (ymd(l.to) && l.to > l.day ? `del ${nomDay(l.day)} al ${nomDay(l.to)}` : nomDay(l.day));
 
 // Un trabajo aparte. «Oficio»: se le paga la diferencia entre el precio de ese oficio y su día normal, que ya está en el pase
-// de lista (2,500 − 1,100 = 1,400). «Monto»: un precio acordado; si ese día no se le paga su día normal (los andamios, por
-// ejemplo), se le quita de los días. Un mismo día nunca se paga dos veces: `used` lleva lo que ya tomó otra línea.
+// de lista (2,500 − 1,100 = 1,400). «Monto»: un precio acordado; si el trabajo le tomó el día y va por un solo precio, se le
+// quita su día normal. Un mismo día nunca se paga dos veces: `used` lleva lo que ya tomó otra línea.
 function nomCalcJob(x, p, sh, used) {
   const len = sh ? attLen(sh) : 0, a = sh && ymd(x.day) ? attIdxOf(sh, x.day) : -1, b = sh && ymd(x.to) && x.to > x.day ? attIdxOf(sh, x.to) : a;
   const one = b === a;
@@ -5438,17 +5479,18 @@ function nomCalcJob(x, p, sh, used) {
   const byDay = x.time !== 'fuera' && (x.way === 'oficio' || x.replaces);
   if (byDay) {
     const eff = {};
-    let sum = 0, marked = false, came = false;
+    let sum = 0, marked = false, came = false, and = false;
     for (let k = a; k <= b; k++) {
       const val = p ? p.v[k] : null;
       if (val === null || val === undefined) continue;
       marked = true;
+      if (p.and[k] !== undefined) and = true;
       if (!val) continue;
       came = true;
       const e = Math.min(x.time === 'medio' ? 0.5 : 1, round2(Math.max(0, val - (used.get(x.wid + '|' + k) || 0))));
       if (e > 0) { eff[k] = e; sum = round2(sum + e); }
     }
-    if (!sum) { x.err = !marked ? (one ? 'ese día no está marcado en el pase de lista' : 'esos días no están marcados en el pase de lista') : !came ? 'el pase de lista dice que no vino' : 'ese día ya se le paga completo en otro trabajo aparte'; return; }
+    if (!sum) { x.err = !marked ? (one ? 'ese día no está marcado en el pase de lista' : 'esos días no están marcados en el pase de lista') : came ? 'ese día ya se le paga completo en otro trabajo aparte' : and ? (one ? 'ese día estuvo en los andamios: lo paga el socio' : 'esos días estuvo en los andamios: los paga el socio') : 'el pase de lista dice que no vino'; return; }
     for (const [k, e] of Object.entries(eff)) used.set(x.wid + '|' + k, round2((used.get(x.wid + '|' + k) || 0) + e));
     x.eff = sum;
     if (x.way !== 'oficio') for (const [k, e] of Object.entries(eff)) p.rep[k] = round2((p.rep[k] || 0) + e);
@@ -5480,21 +5522,25 @@ function nomDaysOf(sh, marks, R, payOf) {
   const q = { people: [], by: new Map(), idle: [], used: new Map() }, len = sh ? attLen(sh) : 0;
   for (const w of sh ? attSheetWorkers(sh) : []) {
     const mine = marks[w.id] || {}, pay = payOf ? payOf(w) : w.pay;
-    const p = { wid: w.id, name: w.name || 'Sin nombre', role: w.role || '', pay: isNum(pay) ? pay : null, v: [], m: [], rep: {}, late: 0, absent: 0, noExit: 0 };
+    const p = { wid: w.id, name: w.name || 'Sin nombre', role: w.role || '', pay: isNum(pay) ? pay : null, v: [], m: [], rep: {}, and: {}, late: 0, absent: 0, noExit: 0 };
     for (let k = 0; k < len; k++) {
       const m = mine[k] && mine[k].e ? mine[k] : null;
       p.v.push(m ? attDayValue(m, R, attDow(sh, k), attHalf(sh, k)) : null);
       p.m.push(markKey(m));
       if (!m) continue;
-      if (m.e === 't') p.late++;
-      if (m.e === 'x') p.absent++; else if (!m.s) p.noExit++;
+      const and = attAndPart(m); // lo que estuvo en los andamios no va en la nómina
+      if (and) p.and[k] = attAndValue(m, R, attDow(sh, k), attHalf(sh, k));
+      if (m.e === 't' && and < 1) p.late++;
+      if (m.e === 'x') p.absent++; else if (!m.s && and < 1) p.noExit++;
     }
     if (p.v.some((x) => x !== null)) { q.people.push(p); q.by.set(w.id, p); } else q.idle.push(p.name);
   }
   return q;
 }
-const markKey = (m) => (m && m.e ? [m.e, m.p || '', m.s || ''].join('/') : '');
-const addUp = (o) => Object.values(o).reduce((t, x) => t + (x || 0), 0);
+const markKey = (m) => (m && m.e ? [m.e, m.p || '', m.s || '', ...(m.a ? [m.a] : [])].join('/') : '');
+const addUp = (o) => Object.values(o || {}).reduce((t, x) => t + (x || 0), 0);
+// Los que estuvieron en los andamios, y cuántos días cada uno.
+const andPeople = (v) => v.people.filter((p) => Object.keys(p.and || {}).length), nomAnd = (p) => round2(addUp(p.and));
 // Los días que se le pagan: los del pase de lista menos los que van como trabajo aparte.
 const nomNet = (p) => round2(addUp(p.v) - addUp(p.rep));
 
@@ -5566,7 +5612,7 @@ function nomCalc(n, fresh) {
   lines.sort((a, b) => ORDER[a.t] - ORDER[b.t] || String(a.day || '').localeCompare(String(b.day || '')));
   for (const l of lines) if (!l.err) add(l, l.t === 'maestro' ? l.method : '', { t: l.t, id: l.id, label: nomLineText(l), amount: l.amount });
   const sum = (arr, f) => round2(arr.reduce((t, x) => t + (x[f] || 0), 0)), of = (t) => lines.filter((l) => l.t === t);
-  const totals = { days: sum(people, 'days'), dias: sum(people, 'amount'), aparte: sum(of('aparte'), 'amount'), fijo: sum(of('fijo'), 'amount'), maestro: sum(of('maestro'), 'amount'), ret: sum(of('maestro'), 'ret'), ajuste: sum(of('ajuste'), 'amount'), total: sum(per, 'total'), cash: sum(per.filter((e) => e.method === 'efectivo'), 'total'), other: sum(per.filter((e) => e.method !== 'efectivo'), 'total') };
+  const totals = { days: sum(people, 'days'), and: round2(people.reduce((t, p) => t + nomAnd(p), 0)), dias: sum(people, 'amount'), aparte: sum(of('aparte'), 'amount'), fijo: sum(of('fijo'), 'amount'), maestro: sum(of('maestro'), 'amount'), ret: sum(of('maestro'), 'ret'), ajuste: sum(of('ajuste'), 'amount'), total: sum(per, 'total'), cash: sum(per.filter((e) => e.method === 'efectivo'), 'total'), other: sum(per.filter((e) => e.method !== 'efectivo'), 'total') };
   return { v: 1, from: sh ? sh.start : n.from || '', to: sh ? attEnd(sh) : n.to || '', len, half: sh ? Array.from({ length: len }, (_, k) => k).filter((k) => attHalf(sh, k)) : [], rules: R, people, idle, lines, per, totals };
 }
 // Lo que se enseña: mientras se arma, lo del momento; después, la copia que se mandó a aprobar.
@@ -5574,6 +5620,7 @@ const nomView = (n) => (nomSt(n) !== 'armando' && n.frozen ? n.frozen : nomCalc(
 
 /* ---------- nómina: revisiones ---------- */
 const nomLineWho = (l) => `${{ aparte: 'Trabajo aparte de', fijo: 'Pago fijo de', maestro: 'Avance de', ajuste: 'Ajuste de' }[l.t]} ${l.name}${l.t === 'aparte' ? ` (${nomDates(l)})` : ''}`;
+const ANDAMIO = /\bandami/i;
 // Lo que impide mandarla (errs) y lo que hay que mirar (warns). `go` es el botón que lleva a donde se arregla.
 function nomCheck(n, v) {
   const errs = [], warns = [], sh = nomSheet(n), today = todayISO();
@@ -5596,13 +5643,21 @@ function nomCheck(n, v) {
   }
   // Lo que dice el pase de lista contra los trabajos que se pagan además del día (los demás salen del mismo día marcado).
   for (const l of v.lines) if (l.t === 'aparte' && l.way === 'monto' && !l.replaces && !l.err) {
-    const after = l.time === 'fuera', bad = [], extra = [];
+    const after = l.time === 'fuera', bad = [], extra = [], and = [];
     for (let day = l.day; day <= lineEnd(l); day = addDays(day, 1)) {
-      const [e, , s] = markAt(l, day).split('/'), d = nomDay(day);
+      const [e, , s, a] = markAt(l, day).split('/'), d = nomDay(day);
+      if (a && !after) and.push(d);
       if (!e) bad.push(`no está marcado el ${d}`); else if (e === 'x') bad.push(`no vino el ${d}`); else if (after && (s === 'x' || s === 'c')) bad.push(`se fue antes el ${d}`); else if (after && s === 'cc') extra.push(d);
     }
     if (bad.length) W('fuera', `${l.name} cobra un trabajo ${after ? 'después de la salida' : 'además de su día'}, pero el pase de lista dice que ${listY(bad)}.`, ['nom-line', 'Ver', l.id]);
     if (extra.length) W('doble', `${l.name} tiene día y medio el ${listY(extra)} y además un trabajo después de la salida: revisa que no sea lo mismo pagado dos veces.`, ['nom-line', 'Ver', l.id]);
+    if (and.length) W('doble', `${l.name} estuvo en los andamios el ${listY(and)} (eso lo paga el socio) y además cobra aquí un trabajo de ${and.length === 1 ? 'ese día' : 'esos días'}: revisa que no sea lo mismo pagado dos veces.`, ['nom-line', 'Ver', l.id]);
+  }
+  // Los andamios no van en la nómina: si se va a pagar algo que habla de ellos, se mira antes (lo que la app propuso para quitar
+  // un día que resultó ser de andamios, no).
+  for (const l of v.lines) if (l.amount > 0 && !l.ref) {
+    const t = [l.what, l.why, l.note].find((x) => ANDAMIO.test(x || ''));
+    if (t) W('andamio', `${nomLineWho(l)}: dice «${t}». Los andamios los paga el socio: revisa si eso va en esta nómina.`, ['nom-line', 'Ver', l.id]);
   }
   const jobs = new Map();
   for (const l of v.lines) if (l.t === 'aparte') { const k = l.wid + '|' + l.day; jobs.set(k, [...(jobs.get(k) || []), l]); }
@@ -5617,7 +5672,7 @@ function nomCheck(n, v) {
       if (o.projectId === n.projectId || !ymd(o.start) || o.start > v.to || attEnd(o) < v.from) continue;
       const w = attSheetWorkers(o).find((x) => norm(x.name) === norm(p.name));
       if (!w) continue;
-      for (const [k, m] of Object.entries((attMarks(o)[w.id]) || {})) if (m && m.e && m.e !== 'x') { const d = attDate(o, Number(k)); if (p.v[attIdxOf({ start: v.from }, d)] > 0) { days.add(d); where = D_projName(o.projectId); } }
+      for (const [k, m] of Object.entries((attMarks(o)[w.id]) || {})) if (m && m.e && m.e !== 'x') { const d = attDate(o, Number(k)), i = attIdxOf({ start: v.from }, d); if (p.v[i] > 0 || p.and[i] !== undefined) { days.add(d); where = D_projName(o.projectId); } }
     }
     if (days.size) W('obra', `${p.name} está marcado también en ${where} ${days.size === 1 ? 'el ' + nomDay([...days][0]) : `en ${days.size} de los mismos días`}.`, ['nom-person', 'Ver', p.wid]);
   }
@@ -5671,7 +5726,7 @@ const nomIntact = (n) => !!n.frozen && !!n.hash && nomHash(n, n.frozen) === n.ha
 /* ---------- nómina: comparar con la anterior ---------- */
 function nomPrev(n, v) { return nominasOf(n.projectId).find((x) => x.id !== n.id && String(nomFrom(x)) < v.from) || null; }
 function nomDiff(v, prev) {
-  const b = nomView(prev), T = v.totals, P = b.totals, rows = [['Total', P.total, T.total, 'm'], ['Días trabajados', P.days, T.days, 'd'], ['Días del pase de lista', P.dias, T.dias, 'm'], ['Trabajos aparte', P.aparte, T.aparte, 'm'], ['Pagos fijos', P.fijo, T.fijo, 'm'], ['Avances a maestros', P.maestro, T.maestro, 'm'], ['Ajustes', P.ajuste, T.ajuste, 'm']].filter((r, k) => k < 2 || r[1] || r[2]);
+  const b = nomView(prev), T = v.totals, P = b.totals, rows = [['Total', P.total, T.total, 'm'], ['Días trabajados', P.days, T.days, 'd'], ['Días en los andamios', P.and || 0, T.and || 0, 'd'], ['Días del pase de lista', P.dias, T.dias, 'm'], ['Trabajos aparte', P.aparte, T.aparte, 'm'], ['Pagos fijos', P.fijo, T.fijo, 'm'], ['Avances a maestros', P.maestro, T.maestro, 'm'], ['Ajustes', P.ajuste, T.ajuste, 'm']].filter((r, k) => k < 2 || r[1] || r[2]);
   const has = (x, wid) => x.per.some((e) => e.wid === wid), notes = [];
   const names = (x, y) => uniqList(x.per.filter((e) => !has(y, e.wid)).map((e) => e.name));
   const nuevos = names(v, b), fuera = names(b, v);
@@ -5707,11 +5762,11 @@ function nomPending(n) {
     const q = nomReplay(sh, n), was = (wid) => fz.people.find((p) => p.wid === wid), eq = (wid, i = 0, j = 99) => { const x = was(wid), z = q.by.get(wid); return !!x && !!z && x.v.every((y, k) => k < i || k > j || y === z.v[k]); };
     for (const l of n.lines || []) if (inSheet(sh, l)) q.run(l);
     for (const w of attSheetWorkers(sh)) {
-      const p = was(w.id), z = q.by.get(w.id), swap = (z ? addUp(z.rep) : 0) > (p ? addUp(p.rep) : 0) + 0.005, back = eq(w.id) && !swap, had = done('dias', b, 'wid', w.id, 'd');
+      const p = was(w.id), z = q.by.get(w.id), swap = (z ? addUp(z.rep) : 0) > (p ? addUp(p.rep) : 0) + 0.005, up = (z ? nomAnd(z) : 0) > (p ? nomAnd(p) : 0) + 0.005, back = eq(w.id) && !swap, had = done('dias', b, 'wid', w.id, 'd');
       if (back && !had) continue;
       const d = round2((z ? nomNet(z) : 0) - (p ? p.days : 0) - had), pay = p && isNum(p.pay) ? p.pay : isNum(w.pay) ? w.pay : null;
       if (Math.abs(d) < 0.01 || pay === null) continue;
-      out.push({ key: `dias:${b.id}:${w.id}:${had}`, wid: w.id, name: w.name || 'Sin nombre', amount: round2(d * pay), why: back ? `Se deshace el ajuste de ${nomDays(Math.abs(d))} de la ${nomNo(b)}: quedó como estaba` : `${d > 0 ? (d === 1 ? 'Le faltó' : 'Le faltaron') : d === -1 ? 'Se le pagó de más' : 'Se le pagaron de más'} ${nomDays(Math.abs(d))} en la ${nomNo(b)} (${d < 0 && swap ? 'va como trabajo aparte' : 'el pase de lista se marcó después'})`, ref: { t: 'dias', nid: b.id, wid: w.id, d } });
+      out.push({ key: `dias:${b.id}:${w.id}:${had}`, wid: w.id, name: w.name || 'Sin nombre', amount: round2(d * pay), why: back ? `Se deshace el ajuste de ${nomDays(Math.abs(d))} de la ${nomNo(b)}: quedó como estaba` : `${d > 0 ? (d === 1 ? 'Le faltó' : 'Le faltaron') : d === -1 ? 'Se le pagó de más' : 'Se le pagaron de más'} ${nomDays(Math.abs(d))} en la ${nomNo(b)} (${d < 0 && swap ? 'va como trabajo aparte' : d < 0 && up ? 'estuvo en los andamios: lo paga el socio' : 'el pase de lista se marcó después'})`, ref: { t: 'dias', nid: b.id, wid: w.id, d } });
     }
     // Un completivo de aquella nómina, si después cambió la marca de ese día.
     for (const l of fz.lines) if (l.t === 'aparte' && l.way === 'oficio' && q.jobs.has(l.id)) {
@@ -5966,7 +6021,7 @@ function nomDetailHTML(n, D) {
   const two = (a, b) => `<div class="nom-2"><div class="nom-col">${a}</div><div class="nom-col">${b}</div></div>`;
   const payBox = st === 'aprobada' || st === 'cerrada' ? two(nomPaysHTML(n, v, c), nomCashHTML(n, v, c) + (st === 'aprobada' ? nomCloseHTML(n, v) : '')) : '';
   return head + payBox + two(nomSumHTML(v), prev ? nomDiffHTML(v, prev) : '<div class="card"><h2>Qué cambió desde la anterior</h2><p class="hint">Es la primera nómina de esta obra en la app: no hay otra para comparar.</p></div>')
-    + nomWarnsHTML(n, v) + (arm ? nomPendingHTML(n) : st !== 'armando' ? nomDriftHTML(n) : '') + nomPeopleHTML(n, v) + nomLinesHTML(n, v, arm) + nomDocsHTML(n, v) + nomHistHTML(n) + nomDelHTML(n);
+    + nomWarnsHTML(n, v) + (arm ? nomPendingHTML(n) : st !== 'armando' ? nomDriftHTML(n) : '') + nomPeopleHTML(n, v) + nomAndHTML(n, v) + nomLinesHTML(n, v, arm) + nomDocsHTML(n, v) + nomHistHTML(n) + nomDelHTML(n);
 }
 // En qué va y qué toca ahora.
 function nomStateHTML(n, v, ck, c) {
@@ -6035,15 +6090,20 @@ function nomDriftHTML(n) {
     + (d.length ? `<div class="msg hint">${ICON.alert}<span>El pase de lista cambió después de mandarla (${esc(listY(d, 6))}). Lo aprobado no cambia; la diferencia va en la nómina siguiente.</span></div>` : '');
 }
 function nomPeopleHTML(n, v) {
-  const id = n.id, meta = (p) => [p.role, p.late ? plural(p.late, 'tarde', 'tardes') : '', p.absent ? plural(p.absent, 'falta', 'faltas') : ''].filter(Boolean).join(' · ');
+  const id = n.id, meta = (p) => [p.role, p.late ? plural(p.late, 'tarde', 'tardes') : '', p.absent ? plural(p.absent, 'falta', 'faltas') : '', nomAnd(p) ? `${nomDays(nomAnd(p))} en andamios` : ''].filter(Boolean).join(' · ');
   if (!v.people.length) return nomSec('Personas del pase de lista', '', '<p class="hint">Nadie tiene días marcados en esta quincena.</p>', canEdit() ? `<button type="button" class="btn sm" data-act="nom-att" data-n="${esc(id)}">Ir al pase de lista</button>` : '');
   if (wide()) {
     const ks = Array.from({ length: v.len }, (_, k) => k), date = (k) => ymd(addDays(v.from, k));
-    const cell = (p, k) => { const x = p.v[k], r = p.rep[k] || 0; if (x === null || x === undefined) return '<td class="att-c"></td>'; return `<td class="att-c${x ? '' : ' abs'}"${r ? ' title="Ese día va como trabajo aparte"' : ''}><span>${!x ? 'x' : r >= x ? 'Ap' : fmtDays(round2(x - r))}</span>${r && r < x ? '<small>Ap</small>' : ''}</td>`; };
+    const cell = (p, k) => { const x = p.v[k], r = p.rep[k] || 0, a = (p.and || {})[k] !== undefined, c = nomCell(p, k); if (c === '') return '<td class="att-c"></td>'; return `<td class="att-c${c === 'x' ? ' abs' : ''}"${r ? ' title="Ese día va como trabajo aparte"' : a ? ' title="Ese día estuvo en los andamios: lo paga el socio"' : ''}><span>${isNum(c) ? fmtDays(c) : c === 'And' ? '<b class="and">And</b>' : c}</span>${r && r < x ? '<small>Ap</small>' : ''}${a && x ? '<small><b class="and">And</b></small>' : ''}</td>`; };
     const rows = v.people.map((p) => `<tr data-act="nom-person" data-n="${esc(id)}" data-id="${esc(p.wid)}"><td class="c-aname"><div class="aname-in">${nomFace(p.wid, p.name)}<div><button type="button" class="row-btn" data-act="nom-person" data-n="${esc(id)}" data-id="${esc(p.wid)}">${esc(p.name)}</button><small>${esc(meta(p))}</small></div></div></td>${ks.map((k) => cell(p, k)).join('')}<td class="r mono"><b>${fmtDays(p.days)}</b></td><td class="r mono">${esc(isNum(p.pay) ? money(p.pay) : 'Falta')}</td><td class="r mono"><b>${esc(money(p.amount))}</b></td></tr>`).join('');
-    return `<section class="card nom-sec"><div class="nom-h"><h2>Personas del pase de lista</h2><b class="mono">${esc(money(v.totals.dias))}</b></div><div class="att-plan-in"><table class="tbl att-tbl nom-tbl"><colgroup><col class="w-aname">${ks.map(() => '<col>').join('')}<col class="w-adays"><col class="w-npay"><col class="w-apay"></colgroup><thead><tr><th><span class="th-txt">Persona</span></th>${ks.map((k) => `<th class="att-h"><span class="th-txt">${DOW[date(k).getDay()]}${v.half.includes(k) ? '½' : ''} <b>${date(k).getDate()}</b></span></th>`).join('')}<th class="r"><span class="th-txt">Días</span></th><th class="r"><span class="th-txt">Por día</span></th><th class="r"><span class="th-txt">Total</span></th></tr></thead><tbody>${rows}</tbody></table></div><p class="usage">Los días salen del pase de lista. x = no vino${v.people.some((p) => Object.keys(p.rep).length) ? ' · Ap = ese día va como trabajo aparte' : ''}${v.half.length ? ' · ½ = medio día' : ''}. Toca una persona para ver su desglose.</p></section>`;
+    return `<section class="card nom-sec"><div class="nom-h"><h2>Personas del pase de lista</h2><b class="mono">${esc(money(v.totals.dias))}</b></div><div class="att-plan-in"><table class="tbl att-tbl nom-tbl"><colgroup><col class="w-aname">${ks.map(() => '<col>').join('')}<col class="w-adays"><col class="w-npay"><col class="w-apay"></colgroup><thead><tr><th><span class="th-txt">Persona</span></th>${ks.map((k) => `<th class="att-h"><span class="th-txt">${DOW[date(k).getDay()]}${v.half.includes(k) ? '½' : ''} <b>${date(k).getDate()}</b></span></th>`).join('')}<th class="r"><span class="th-txt">Días</span></th><th class="r"><span class="th-txt">Por día</span></th><th class="r"><span class="th-txt">Total</span></th></tr></thead><tbody>${rows}</tbody></table></div><p class="usage">Los días salen del pase de lista. x = no vino${v.people.some((p) => Object.keys(p.rep).length) ? ' · Ap = ese día va como trabajo aparte' : ''}${andPeople(v).length ? ' · And = estuvo en los andamios, lo paga el socio' : ''}${v.half.length ? ' · ½ = medio día' : ''}. Toca una persona para ver su desglose.</p></section>`;
   }
-  return nomSec('Personas del pase de lista', money(v.totals.dias), `<div class="nl-list">${v.people.map((p) => nomRow({ act: 'nom-person', n: id, id: p.wid, wid: p.wid, name: p.name, text: `${nomDays(p.days)} × ${isNum(p.pay) ? money(p.pay) : 'falta su pago'}`, sub: meta(p), amount: money(p.amount) })).join('')}</div>`, '', 'Los días salen del pase de lista. Toca una persona para ver sus 14 días y su desglose.');
+  return nomSec('Personas del pase de lista', money(v.totals.dias), `<div class="nl-list">${v.people.map((p) => nomRow({ act: 'nom-person', n: id, id: p.wid, wid: p.wid, name: p.name, text: p.days || !nomAnd(p) ? `${nomDays(p.days)} × ${isNum(p.pay) ? money(p.pay) : 'falta su pago'}` : 'Solo estuvo en los andamios', sub: meta(p), amount: money(p.amount) })).join('')}</div>`, '', 'Los días salen del pase de lista. Toca una persona para ver sus 14 días y su desglose.');
+}
+// Los días en los andamios no suman aquí, pero queda dicho quién estuvo y cuándo: con esa lista paga el socio.
+function nomAndHTML(n, v) {
+  const on = andPeople(v);
+  return on.length ? nomSec('Días en los andamios', nomDays(v.totals.and), `<div class="nl-list">${on.map((p) => nomRow({ act: 'nom-person', n: n.id, id: p.wid, wid: p.wid, name: p.name, text: andTxt(p.and, v.from), amount: nomDays(nomAnd(p)) })).join('')}</div>`, '', 'No suman en esta nómina: los paga el socio dueño de los andamios.') : '';
 }
 function nomLinesHTML(n, v, arm) {
   const T = v.totals, of = (t) => v.lines.filter((l) => l.t === t), add = (act, label) => (arm ? `<button type="button" class="btn sm" data-act="${act}" data-n="${esc(n.id)}">${ICON.plus} ${label}</button>` : ''), errTxt = (l) => (l.err ? `Falta corregir: ${l.err}` : '');
@@ -6146,14 +6206,14 @@ function openNomJob(nid, lineId, pre = {}) {
       <div class="field" id="nj-to-w"${multi ? '' : ' hidden'}><label for="nj-to">Hasta el</label><input id="nj-to" type="date" min="${from}" max="${to}" value="${esc(multi ? d.to : '')}"${dis}></div>
       ${edit && !multi ? '<div class="field" id="nj-more-w"><span class="lb">&nbsp;</span><button type="button" class="btn ghost sm" data-act="nj-more">Fueron varios días</button></div>' : ''}
       <div class="field full"><span class="lb" id="nj-time-l">Cuándo</span><div class="seg seg3" id="nj-time" role="group" aria-labelledby="nj-time-l">${segBtns('nj-time', [['dia', 'Todo el día'], ['medio', 'Medio día'], ['fuera', 'Después de la salida']], d.time, dis)}</div></div>
-      <div class="field full"><label for="nj-what">Qué hizo</label><input id="nj-what" list="dl-nj-what" maxlength="80" placeholder="Ej.: picar pared, pegar bloques" value="${esc(d.what || '')}"${dis}></div>
+      <div class="field full"><label for="nj-what">Qué hizo</label><input id="nj-what" list="dl-nj-what" maxlength="80" placeholder="Ej.: picar pared, pegar bloques" value="${esc(d.what || '')}"${dis}><span class="help" id="nj-and" hidden>Los andamios no van aquí: los paga el socio. Marca a esa persona con «And» en el pase de lista.</span></div>
       <div class="field full"><label for="nj-place">Dónde, el lugar exacto</label><input id="nj-place" list="dl-nj-place" maxlength="80" placeholder="Ej.: 3er nivel, baño del 3B" value="${esc(d.place || '')}"${dis}></div>
       <div class="field"><label for="nj-qty">Cuánto</label><input id="nj-qty" maxlength="40" placeholder="Ej.: 12 huecos, 8 m²" value="${esc(d.qty || '')}"${dis}><span class="help">Si todavía no se sabe, anótalo cuando lo veas terminado.</span></div>
       <div class="field"><label for="nj-by">Quién lo autorizó</label><input id="nj-by" list="dl-nj-by" maxlength="60" value="${esc(d.by || '')}"${dis}></div>
       <div class="field full" id="nj-way-w"><span class="lb" id="nj-way-l">Cómo se paga</span><div class="seg seg2" id="nj-way" role="group" aria-labelledby="nj-way-l">${segBtns('nj-way', [['oficio', 'Precio de otro oficio'], ['monto', 'Precio acordado']], d.way, dis)}</div></div>
       <div class="field" id="nj-price-w"><label for="nj-price">Lo que vale el día en ese oficio</label><input id="nj-price" class="mono" inputmode="decimal" maxlength="12" placeholder="Ej.: 2,500" value="${esc(amountInput(d.price))}"${dis}></div>
       <div class="field" id="nj-amount-w"><label for="nj-amount">Precio del trabajo</label><input id="nj-amount" class="mono" inputmode="decimal" maxlength="12" value="${esc(amountInput(d.amount))}"${dis}></div>
-      <label class="field full check-row" id="nj-rep-w"><input type="checkbox" id="nj-rep"${d.replaces ? ' checked' : ''}${dis}><span>Ese día no se le paga su día normal<small>Por ejemplo, los andamios, cuando van por un solo precio.</small></span></label>
+      <label class="field full check-row" id="nj-rep-w"><input type="checkbox" id="nj-rep"${d.replaces ? ' checked' : ''}${dis}><span>Ese día no se le paga su día normal<small>Cuando el trabajo le tomó el día y va por un solo precio.</small></span></label>
     </div>
     <div class="msg" id="nj-res" aria-live="polite"><span></span></div>
     <h3 class="h2">¿Alguien lo fue a ver?</h3>
@@ -6227,7 +6287,7 @@ function njRefresh() {
   const off = s.time === 'fuera', way = off ? 'monto' : s.way;
   for (const b of $$('#nj-time button')) b.setAttribute('aria-pressed', String(b.dataset.v === s.time));
   for (const b of $$('#nj-way button')) b.setAttribute('aria-pressed', String(b.dataset.v === way));
-  $('#nj-way-w').hidden = off; $('#nj-price-w').hidden = way !== 'oficio'; $('#nj-amount-w').hidden = way !== 'monto'; $('#nj-rep-w').hidden = way !== 'monto' || off;
+  $('#nj-way-w').hidden = off; $('#nj-price-w').hidden = way !== 'oficio'; $('#nj-amount-w').hidden = way !== 'monto'; $('#nj-rep-w').hidden = way !== 'monto' || off; $('#nj-and').hidden = !ANDAMIO.test($('#nj-what').value);
   const d = njDraft(), box = $('#nj-res'), filled = d.wid && d.day && (way === 'oficio' ? isNum(d.price) : isNum(d.amount));
   if (!filled) { box.classList.remove('warn', 'ok'); box.innerHTML = `<span>${way === 'oficio' ? 'Se le paga la diferencia: lo que vale el día en ese oficio menos su día normal, que ya está en el pase de lista.' : 'Se le paga el precio acordado, en su propia línea.'}</span>`; return; }
   const { l, p } = njCalc(d), late = l.late ? ' Es de la quincena anterior.' : '';
@@ -6445,7 +6505,7 @@ function openNomPerson(nid, wid) {
   const v = nomView(n), p = v.people.find((x) => x.wid === wid), mine = v.per.filter((e) => e.wid === wid), w = wById(wid), name = (p || mine[0] || w || {}).name || '';
   const arm = canEdit() && nomSt(n) === 'armando', total = round2(mine.reduce((t, e) => t + e.total, 0));
   const show = (m) => { const [e, q, s] = String(m || '').split('/'); return !e ? '' : e === 'x' ? 'x' : [ATT_SHOW[e], q ? ATT_SHOW[q] : '·', s ? ATT_SHOW[s] : '·'].join(' '); };
-  const days = p ? `<div class="nd-days" role="list" aria-label="Los ${v.len} días">${p.v.map((x, k) => { const d = ymd(addDays(v.from, k)), r = p.rep[k] || 0; return `<div class="nd-day${x === null ? ' off' : !x ? ' abs' : r >= x ? ' ap' : ''}" role="listitem"><span>${DOW[d.getDay()]} ${d.getDate()}</span><b>${x === null ? '—' : !x ? 'x' : r >= x ? 'Ap' : fmtDays(round2(x - r))}</b><small>${esc(show(p.m[k]))}</small></div>`; }).join('')}</div><p class="usage">Debajo de cada día, lo que se marcó: entrada, pase sorpresa y salida.${Object.keys(p.rep).length ? ' Ap = ese día va como trabajo aparte.' : ''}</p>` : '';
+  const days = p ? `<div class="nd-days" role="list" aria-label="Los ${v.len} días">${p.v.map((x, k) => { const d = ymd(addDays(v.from, k)), c = nomCell(p, k); return `<div class="nd-day${x === null ? ' off' : c === 'x' ? ' abs' : isNum(c) ? '' : ' ap'}" role="listitem"><span>${DOW[d.getDay()]} ${d.getDate()}</span><b>${x === null ? '—' : isNum(c) ? fmtDays(c) : c}</b><small>${esc(show(p.m[k]))}</small></div>`; }).join('')}</div><p class="usage">Debajo de cada día, lo que se marcó: entrada, pase sorpresa y salida.${Object.keys(p.rep).length ? ' Ap = ese día va como trabajo aparte.' : ''}${nomAnd(p) ? ` En los andamios (And): ${esc(andTxt(p.and, v.from))}; eso lo paga el socio.` : ''}</p>` : '';
   const items = mine.map((e) => `${mine.length > 1 ? `<p class="usage"><b>${esc(NOM_METHODS.find((m) => m[0] === e.method)[1])}</b></p>` : ''}<div class="nd-list">${e.items.map((i) => `<div class="nd"><span>${esc(i.label)}</span><span class="nd-v"><b>${esc(money(i.amount))}</b></span></div>`).join('')}</div>`).join('');
   openSheet(`${sheetHead(esc(name))}<div class="sheet-b">
     <div class="ma-top">${w ? wAvatarHTML(w) : nomFace(wid, name)}<span class="grow">${esc([w && w.role, p && isNum(p.pay) ? `${money(p.pay)} por día` : ''].filter(Boolean).join(' · '))}</span></div>
@@ -6723,8 +6783,9 @@ const NOM_FORMS = { 'nn-form': saveNomNumber, 'nj-form': saveNomJob, 'na-form': 
 const seenBy = (s) => `${fmtDayMon(localDay(new Date(s.at)))} ${timeFmt.format(new Date(s.at))}${s.by ? ` (${String(s.by).split(' · ')[0].split('@')[0]})` : ''}${s.photoId ? ', con foto' : ''}`;
 const nomSeenText = (n, l) => { const s = nomSeen(n, l.id); return [s.start ? 'Antes: ' + seenBy(s.start) : '', s.end ? 'Terminado: ' + seenBy(s.end) : ''].filter(Boolean).join('. ') || 'Nadie lo ha visto'; };
 const nomMethod = (m) => (NOM_METHODS.find((x) => x[0] === (m || 'efectivo')) || NOM_METHODS[0])[1];
-// Lo que se ve en cada día: 1, 0.5, x (no vino), Ap (ese día va como trabajo aparte) o nada si no se marcó.
-const nomCell = (p, k) => { const x = p.v[k], r = p.rep[k] || 0; return x === null || x === undefined ? '' : !x ? 'x' : r >= x ? 'Ap' : round2(x - r); };
+// Lo que se ve en cada día: 1, 0.5, x (no vino), Ap (ese día va como trabajo aparte), And (estuvo en los andamios, que los paga
+// el socio) o nada si no se marcó.
+const nomCell = (p, k) => { const x = p.v[k], r = p.rep[k] || 0; return x === null || x === undefined ? '' : !x ? ((p.and || {})[k] !== undefined ? 'And' : 'x') : r >= x ? 'Ap' : round2(x - r); };
 const pctOf = (a, b) => (isNum(b) && b ? `${Math.round((a / b) * 100)} %` : '');
 // El PDF con todo: la tabla de los días, los trabajos aparte, los maestros, lo que cambió, lo que hay que revisar y la
 // aprobación. Después de aprobada sale además la hoja de cobro, con el espacio para la firma o la huella de cada persona.
@@ -6787,6 +6848,7 @@ async function nomPdf(n) {
   y -= 52;
 
   // Los días de cada persona, como en el pase de lista.
+  const an = andPeople(v);
   if (v.people.length) {
     title('Personas del pase de lista', money(A.dias), 70);
     const ks = Array.from({ length: v.len }, (_, k) => k), dw = (736 - 16 - 116 - 66 - 32 - 58 - 64) / v.len;
@@ -6795,8 +6857,13 @@ async function nomPdf(n) {
     rows.push({ total: true, cells: ['', 'Total', '', ...ks.map(() => ''), fmtDays(A.days), '', money(A.dias)] });
     table(cols, rows, { bold: [1, cols.length - 1] });
     y -= 10;
-    T(`Los días salen del pase de lista. x = no vino${v.people.some((p) => Object.keys(p.rep).length) ? ' · Ap = ese día se paga como trabajo aparte' : ''}${v.half.length ? ' · ½ = ese día se trabajó medio día' : ''} · en blanco = no se marcó.`, M, y, 7, font, grey);
+    T(`Los días salen del pase de lista. x = no vino${v.people.some((p) => Object.keys(p.rep).length) ? ' · Ap = ese día se paga como trabajo aparte' : ''}${an.length ? ' · And = estuvo en los andamios' : ''}${v.half.length ? ' · ½ = ese día se trabajó medio día' : ''} · en blanco = no se marcó.`, M, y, 7, font, grey);
     y -= 8;
+  }
+  if (an.length) {
+    title('Días en los andamios: los paga el socio, no van en esta nómina', nomDays(A.and));
+    table([['Persona', 170, ''], ['Función', 110, ''], ['Qué días', 366, ''], ['Días', 90, 'r']], an.map((p) => [p.name, p.role, andTxt(p.and, v.from), fmtDays(nomAnd(p))]), { bold: [0, 3] });
+    y -= 6;
   }
   const of = (t) => v.lines.filter((l) => l.t === t), bad = (l) => (l.err ? 'FALTA: ' + l.err : '');
   if (of('aparte').length) {
@@ -6917,8 +6984,10 @@ function nomWorkbook(n) {
   g.push([{ v: '' }, { v: 'De qué se compone', s: XS.bold }]);
   for (const [k, x] of [['Días del pase de lista', A.dias], ['Trabajos aparte', A.aparte], ['Pagos fijos', A.fijo], ['Avances a maestros', A.maestro], ['Ajustes', A.ajuste]]) g.push([{ v: '' }, { v: k }, m(x)]);
   g.push([{ v: '', s: XS.totBlank }, { v: 'Total de la nómina', s: XS.totLabel }, { v: A.total, s: XS.totMoney }], []);
-  g.push([{ v: '' }, { v: `Los días salen del pase de lista. x = no vino · Ap = ese día se paga como trabajo aparte${v.half.length ? ' · ½ = medio día' : ''}.`, s: XS.muted }]);
+  g.push([{ v: '' }, { v: `Los días salen del pase de lista. x = no vino · Ap = ese día se paga como trabajo aparte · And = estuvo en los andamios, lo paga el socio${v.half.length ? ' · ½ = medio día' : ''}.`, s: XS.muted }]);
   add('Nómina', g, [5, 26, 16, ...ks.map(() => 8.5), 8, 14, 15], { selected: true });
+  const an = andPeople(v);
+  if (an.length) add('Andamios', [...top('Días en los andamios: los paga el socio, no van en esta nómina'), h(['Persona', 'Función', 'Días', 'Qué días'], [2]), ...an.map((p) => long([{ v: p.name }, { v: p.role }, { v: nomAnd(p) }, { v: andTxt(p.and, v.from) }]).map((c, k) => (k === 3 ? { ...c, s: XS.wrapInd } : c))), [{ v: 'Total', s: XS.totLabel }, ...blank(1), { v: A.and, s: XS.totLabel }, ...blank(1)]], [26, 16, 10, 90]);
   if (of('aparte').length) add('Trabajos aparte', [...top('Trabajos aparte'), h(['Persona', 'Desde', 'Hasta', 'Cuándo', 'Qué hizo', 'Lugar exacto', 'Cuánto', 'Lo autorizó', 'Cómo se paga', 'Lo vieron antes', 'Lo vieron terminado', 'Monto'], [11]), ...of('aparte').map((l) => { const s = nomSeen(n, l.id); return long([{ v: l.name }, d(l.day), d(l.to > l.day ? l.to : l.day), { v: (NOM_TIME[l.time] || '') + (l.late ? ', quincena anterior' : '') }, { v: l.what || '' }, { v: l.place || '' }, { v: l.qty || '' }, { v: l.by || '' }, l.err ? { v: 'Falta: ' + l.err, s: XS.warn } : { v: nomLineHow(l) }, { v: s.start ? seenBy(s.start) : 'No' }, { v: s.end ? seenBy(s.end) : 'No' }, m(l.amount)]); }), [{ v: 'Total', s: XS.totLabel }, ...blank(10), { v: A.aparte, s: XS.totMoney }]], [24, 12, 12, 18, 28, 26, 16, 18, 40, 24, 24, 15]);
   if (of('maestro').length) add('Maestros', [...top('Avances a maestros'), h(['Maestro', 'Oficio', 'Trabajo', 'Acordado', 'Pagado antes', 'Este avance', 'Retenido', 'Se le entrega', 'Pagado en total', '% pagado', '% hecho', 'Falta', 'Forma de pago'], [3, 4, 5, 6, 7, 8, 9, 10, 11]), ...of('maestro').map((l) => { const a = l.acc || {}; return long([{ v: l.name }, { v: l.role }, { v: l.what || '' }, m(a.agreed), m(a.was), m(l.gross), m(l.ret), m(l.amount), m(a.paid), { v: isNum(a.agreed) && a.agreed ? Math.round((a.paid / a.agreed) * 100) : '' }, { v: isNum(a.pct) ? a.pct : '' }, m(isNum(a.agreed) ? round2(a.agreed - a.paid) : null), { v: nomMethod(l.method) }]); }), [{ v: 'Total', s: XS.totLabel }, ...blank(6), { v: A.maestro, s: XS.totMoney }, ...blank(5)]], [24, 16, 30, 15, 15, 15, 14, 15, 15, 10, 10, 15, 15]);
   const rest = [...of('fijo'), ...of('ajuste')];
@@ -9547,6 +9616,7 @@ function onClick(e) {
     case 'att-day': S.attDay = Number(t.dataset.k) || 0; renderAll(); break;
     case 'att-mark': attMark(t.dataset.w, t.dataset.f, t.dataset.v); break;
     case 'att-all': attAll(t.dataset.f); break;
+    case 'att-and': attAnd(t.dataset.w, t.dataset.v); break;
     case 'att-surprise': attSurpriseNow(); break;
     case 'att-half': attSetHalf(t.dataset.v === '1'); break;
     case 'att-new': newAttSheet(); break;

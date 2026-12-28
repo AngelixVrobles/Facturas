@@ -150,8 +150,8 @@ const PEOPLE = [['juan', 'Juan Peralta', 'Ayudante', 1100], ['pedro', 'Pedro Alm
   await page.fill('#nj-day', d1(1)); await seg('nj-time', 'medio'); await page.fill('#nj-what', 'Pegar bloques'); await page.fill('#nj-qty', '40 bloques');
   check(/× 0\.5 días = RD\$700\.00/.test(clean(await page.textContent('#nj-res'))), 'medio día en otro oficio: la mitad del completivo');
   await saveJob();
-  await fillJob({ w: 'luis', d: d1(4), to: d1(5), what: 'Andamio de metal', place: 'Fachada norte', qty: '2 torres', amount: 5000, rep: true });
-  check(/Se le paga RD\$5,000\.00 en lugar de su día normal \(RD\$2,200\.00 menos en los días\)/.test(clean(await page.textContent('#nj-res'))), 'un andamio por precio: se le quitan esos dos días');
+  await fillJob({ w: 'luis', d: d1(4), to: d1(5), what: 'Muro del patio', place: 'Patio norte', qty: '12 metros', amount: 5000, rep: true });
+  check(/Se le paga RD\$5,000\.00 en lugar de su día normal \(RD\$2,200\.00 menos en los días\)/.test(clean(await page.textContent('#nj-res'))), 'un trabajo por un solo precio que le tomó dos días: se le quitan esos dos días');
   await saveJob();
   await fillJob({ w: 'santo', d: d1(4), time: 'fuera', what: 'Vaciar columna', place: '4to nivel, eje C', qty: '1 columna', amount: 1500 }); await saveJob();
   await fillJob({ w: 'wilkin', d: d1(2), time: 'fuera', what: 'Desencofrar', place: '4to nivel', qty: '1 losa', amount: 2000 }); await saveJob();
@@ -199,8 +199,8 @@ const PEOPLE = [['juan', 'Juan Peralta', 'Ayudante', 1100], ['pedro', 'Pedro Alm
   /* ---------- 4. Mandarla, devolverla y aprobarla con firma ---------- */
   await page.click(V + '[data-act="nom-send"]'); await page.waitForSelector(V + '[data-act="nom-sign"]');
   check(!(await page.$(V + '[data-act="nom-add-job"]')) && !(await page.$(V + '[data-act="nom-pay"]')), 'mandada a aprobar ya no se le agrega nada, y todavía no se puede pagar');
-  await page.click(V + '[data-act="nom-return"]'); await page.fill('#nom-ret-note', 'Falta decir quién autorizó el andamio.'); await page.click('[data-act="nom-return-yes"]'); await page.waitForSelector(V + '[data-act="nom-send"]');
-  check(/La devolvieron .*«Falta decir quién autorizó el andamio\.»/.test(await view()), 'el dueño la puede devolver con una nota');
+  await page.click(V + '[data-act="nom-return"]'); await page.fill('#nom-ret-note', 'Falta decir quién autorizó el muro.'); await page.click('[data-act="nom-return-yes"]'); await page.waitForSelector(V + '[data-act="nom-send"]');
+  check(/La devolvieron .*«Falta decir quién autorizó el muro\.»/.test(await view()), 'el dueño la puede devolver con una nota');
   await page.click(V + '[data-act="nom-send"]'); await page.waitForSelector(V + '[data-act="nom-sign"]');
   await page.click(V + '[data-act="nom-sign"]'); await page.waitForSelector('#ns-pad');
   check(await page.isDisabled('#ns-go'), 'sin firma no se aprueba');
@@ -370,7 +370,7 @@ print(json.dumps({'x': [[c.alignment.horizontal, c.font.color.rgb if c.font.colo
   await openNom('q1'); check(!/Para la próxima nómina/.test(await view()), 'y en la anterior ya no sale como pendiente'); await openNom('q2');
 
   // Trabajos de la quincena anterior, escritos directamente en esta.
-  await fillJob({ w: 'santo', d: d1(-1), what: 'Andamio', place: 'Fachada sur', qty: '1 torre', amount: 3000, rep: true });
+  await fillJob({ w: 'santo', d: d1(-1), what: 'Muro del patio', place: 'Patio sur', qty: '4 metros', amount: 3000, rep: true });
   check(/Ese día no es de esta quincena/.test(await page.textContent('#nj-res')), 'un día de más atrás no entra');
   await page.fill('#nj-day', d1(13)); await page.click('[data-act="nj-more"]'); await page.fill('#nj-to', plus(Q2, 1));
   check(/Esos días son de dos quincenas: anótalo en dos partes/.test(await page.textContent('#nj-res')), 'ni un trabajo a caballo entre dos quincenas');
@@ -391,10 +391,10 @@ print(json.dumps({'x': [[c.alignment.horizontal, c.font.color.rgb if c.font.colo
   check(/Quedó de antes, pero se dijo que no va: Santo Encarnación \(RD\$1,100\.00: Se deshace/.test(await warns()), 'quien aprueba ve lo que se dejó fuera');
   await page.click(V + '[data-act="nom-reopen"]'); await page.waitForSelector(V + '[data-act="nom-unskip"]'); await page.click(V + '[data-act="nom-unskip"]'); await until(async () => !!(await page.$(V + '[data-act="nom-pend"]')));
   check(/^Santo Encarnación \| RD\$1,100\.00 \| Se deshace/.test(await pend()), 'y se puede volver a poner');
-  await fillJob({ w: 'santo', d: d1(13), what: 'Andamio', place: 'Fachada sur', qty: '1 torre', amount: 3000, rep: true }); await saveJob(); await until(async () => !(await page.$(V + '[data-act="nom-pend"]')));
+  await fillJob({ w: 'santo', d: d1(13), what: 'Muro del patio', place: 'Patio sur', qty: '4 metros', amount: 3000, rep: true }); await saveJob(); await until(async () => !(await page.$(V + '[data-act="nom-pend"]')));
   check((await total()) === 'RD$167,500.00', 'con el trabajo otra vez, el día ya estaba descontado: no se descuenta dos veces');
   await fillJob({ w: 'luis', d: d1(5), what: 'Limpieza', place: 'Sótano', qty: '1', amount: 500 }); await saveJob();
-  check(/Luis Féliz ya tiene un trabajo aparte de esos días en la Nómina 12 \(Andamio de metal, RD\$5,000\.00\): revisa que no sea el mismo/.test(await warns()), 'avisa si en esos días ya se le pagó otro trabajo');
+  check(/Luis Féliz ya tiene un trabajo aparte de esos días en la Nómina 12 \(Muro del patio, RD\$5,000\.00\): revisa que no sea el mismo/.test(await warns()), 'avisa si en esos días ya se le pagó otro trabajo');
   await drop((await nom('q2')).lines.find((l) => l.wid === 'luis').id, '#nj-form');
 
   // Si después de aprobada cambia la marca de un día con completivo, se proponen las dos cosas: el día y el completivo.
@@ -447,7 +447,7 @@ print(json.dumps({'x': [[c.alignment.horizontal, c.font.color.rgb if c.font.colo
   await pc.click('.tabs [data-tab="nominas"]'); await pc.click(V + '[data-act="nom-open"][data-id="q1"]'); await pc.waitForSelector(V + '.nom-tbl');
   check((await total(pc)) === 'RD$218,700.00' && !/no es igual/.test(await view(pc)) && (await hasFile(second.photoId, pc)) > 1000, 'en la computadora, con el respaldo: la misma nómina, con sus fotos y su código');
   const luis = await pc.$$eval(V + '.nom-tbl tbody tr', (rs) => rs.map((r) => [...r.children].map((c) => c.textContent.trim())).find((r) => /Luis/.test(r[0])));
-  check(luis.filter((x) => x === 'Ap').length === 2 && luis.includes('0.5') && luis.includes('9.5') && luis.includes('RD$10,450.00'), 'la tabla de los 14 días: los dos del andamio salen como «Ap» y no se pagan otra vez');
+  check(luis.filter((x) => x === 'Ap').length === 2 && luis.includes('0.5') && luis.includes('9.5') && luis.includes('RD$10,450.00'), 'la tabla de los 14 días: los dos del muro salen como «Ap» y no se pagan otra vez');
   check(await pc.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'cabe en la pantalla de la computadora');
   const wide = await page.evaluate(() => document.documentElement.scrollWidth); check(wide <= 390, 'y en la del teléfono (' + wide + ' px)');
 
