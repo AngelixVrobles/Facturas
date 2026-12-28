@@ -101,6 +101,8 @@
   /* El candado de la nómina: una nómina cerrada (ya se pagó y se cuadró) no se cambia ni se borra. Se respeta aquí, en un
      solo sitio, para todo lo que toca los datos: la app, lo que baja de otro aparato y los respaldos que se restauran. */
   const sealed = (path, d) => path.startsWith('nominas/') && !!d && d.status === 'cerrada';
+  // Las fotos de los trabajos aparte (antes y después) van dentro de cada línea de la nómina.
+  const nomPhotos = (x, k) => ((x && x.lines) || []).flatMap((l) => Object.values((l && l.seen) || {}).map((s) => s && s[k])).filter(Boolean);
   const sealedDocs = () => [...cache.entries()].filter(([p, d]) => sealed(p, d)).map(([path, data]) => ({ path, data: clone(data) }));
   const SEALED = { code: 'sealed', message: 'La nómina está cerrada' };
   // El cambio entra a la memoria al instante, para que otro cambio al mismo documento que llegue enseguida lo
@@ -450,7 +452,7 @@
           if (next && (row.deleted || stable(next) !== stable(row.data))) {
             if (stable(next) !== stable(cur)) await putMerged(row.path, next);
             markDirty(row.path);
-            if (next.signedThumbId) wanted.push(next.signedThumbId);
+            wanted.push(...nomPhotos(next, 'thumbId'), ...(next.signedThumbId ? [next.signedThumbId] : []));
             continue;
           }
         }
@@ -459,6 +461,7 @@
         apply.push(row);
         const x = row.data || {};
         for (const k of ['thumbId', 'signedThumbId', 'photoId']) if (x[k]) wanted.push(x[k]);
+        if (row.path.startsWith('nominas/')) wanted.push(...nomPhotos(x, 'thumbId'));
         if (String(x.fileType || '').startsWith('image/') && x.fileId) wanted.push(x.fileId);
         if (String(x.signedFileType || '').startsWith('image/') && x.signedFileId) wanted.push(x.signedFileId);
       }
@@ -628,10 +631,10 @@
     return { docs: [...cache.entries()].map(([path, data]) => ({ path, data })), files: files.map((r) => ({ id: r.key, type: r.value.type, createdAt: r.value.createdAt, buf: r.value.buf })) };
   }
   async function importAll({ docs, files }) {
-    // Las nóminas cerradas de este aparato se quedan como están, con la foto de su hoja firmada.
+    // Las nóminas cerradas de este aparato se quedan como están, con la foto de su hoja firmada y las de sus trabajos.
     await loadAll().catch(() => {});
     const seal = sealedDocs(), sealFiles = [];
-    for (const id of seal.flatMap((x) => [x.data.signedFileId, x.data.signedThumbId]).filter(Boolean)) {
+    for (const id of seal.flatMap((x) => [x.data.signedFileId, x.data.signedThumbId, ...nomPhotos(x.data, 'photoId'), ...nomPhotos(x.data, 'thumbId')]).filter(Boolean)) {
       const rec = files.some((f) => f.id === id) ? null : await run('files', 'readonly', (s) => s.get(id)).catch(() => null);
       if (rec) sealFiles.push([id, rec]);
     }

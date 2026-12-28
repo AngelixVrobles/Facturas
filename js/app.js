@@ -17,6 +17,7 @@ const ICON = {
   plus: SVG('<path d="M12 5v14M5 12h14"/>'),
   close: SVG('<path d="M6 6l12 12M18 6L6 18"/>'),
   down: SVG('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
+  cam: SVG('<path d="M4 8h3l1.6-2.5h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.4"/>'),
   spark: SVG('<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M8 10h8M8 14h5"/>'),
   trash: SVG('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
   check: SVG('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
@@ -5543,14 +5544,15 @@ function nomCheck(n, v) {
   if (today < v.to) W('fin', `La quincena termina el ${nomDay(v.to)}. Los días que falten por marcar no entran en esta nómina: pasan a la próxima.`);
   const open = v.people.filter((p) => p.noExit);
   if (open.length) W('salida', `${plural(open.reduce((t, p) => t + p.noExit, 0), 'día tiene', 'días tienen')} la entrada marcada pero no la salida (${listY(open.map((p) => p.name))}): cuentan completos.`, ['nom-att', 'Marcarla']);
-  // Lo que dice el pase de lista contra los trabajos «después de la salida».
-  for (const l of v.lines) if (l.t === 'aparte' && l.time === 'fuera' && !l.err) {
-    const p = v.people.find((x) => x.wid === l.wid), bad = [];
+  // Lo que dice el pase de lista contra los trabajos que se pagan además del día (los demás salen del mismo día marcado).
+  for (const l of v.lines) if (l.t === 'aparte' && l.way === 'monto' && !l.replaces && !l.err) {
+    const p = v.people.find((x) => x.wid === l.wid), after = l.time === 'fuera', bad = [], extra = [];
     for (let k = attIdxOf({ start: v.from }, l.day), z = ymd(l.to) && l.to > l.day ? attIdxOf({ start: v.from }, l.to) : k; k <= z; k++) {
-      const [e, , s] = String((p && p.m[k]) || '').split('/');
-      if (!e) bad.push(`no está marcado el ${nomDay(addDays(v.from, k))}`); else if (e === 'x') bad.push(`no vino el ${nomDay(addDays(v.from, k))}`); else if (s === 'x' || s === 'c') bad.push(`se fue antes el ${nomDay(addDays(v.from, k))}`);
+      const [e, , s] = String((p && p.m[k]) || '').split('/'), d = nomDay(addDays(v.from, k));
+      if (!e) bad.push(`no está marcado el ${d}`); else if (e === 'x') bad.push(`no vino el ${d}`); else if (after && (s === 'x' || s === 'c')) bad.push(`se fue antes el ${d}`); else if (after && s === 'cc') extra.push(d);
     }
-    if (bad.length) W('fuera', `${l.name} cobra un trabajo después de la salida, pero el pase de lista dice que ${listY(bad)}.`, ['nom-line', 'Ver', l.id]);
+    if (bad.length) W('fuera', `${l.name} cobra un trabajo ${after ? 'después de la salida' : 'además de su día'}, pero el pase de lista dice que ${listY(bad)}.`, ['nom-line', 'Ver', l.id]);
+    if (extra.length) W('doble', `${l.name} tiene día y medio el ${listY(extra)} y además un trabajo después de la salida: revisa que no sea lo mismo pagado dos veces.`, ['nom-line', 'Ver', l.id]);
   }
   const jobs = new Map();
   for (const l of v.lines) if (l.t === 'aparte') { const k = l.wid + '|' + l.day; jobs.set(k, [...(jobs.get(k) || []), l]); }
@@ -5703,8 +5705,23 @@ function nomSaveLine(id, line, okMsg) {
 }
 const nomLineMoney = (l) => { const v = l.t === 'maestro' ? round2((l.gross || 0) - (l.ret || 0)) : l.t === 'aparte' && l.way === 'oficio' ? null : l.amount; return isNum(v) ? `: ${money(v)}` : l.t === 'aparte' && isNum(l.price) ? `: día de ${money(l.price)}` : ''; };
 const nomDropLine = (id, lineId) => nomWrite(id, ['armando'], (cur) => ({ lines: (cur.lines || []).filter((l) => l.id !== lineId), gone: { ...(cur.gone || {}), [lineId]: new Date().toISOString() } }), (cur) => { const l = (cur.lines || []).find((x) => x.id === lineId); return l ? `Quitó ${{ aparte: 'el trabajo aparte', fijo: 'el pago fijo', maestro: 'el avance', ajuste: 'el ajuste' }[l.t]} de ${(wById(l.wid) || l).name || ''}${nomLineMoney(l)}` : ''; }, 'Línea quitada');
-// «Lo vi antes de empezar» y «Lo vi terminado»: se anotan en la visita, hasta que la nómina se cierre.
-const nomSetSeen = (id, lineId, k, on) => nomWrite(id, ['armando', 'aprobar', 'aprobada'], (cur) => ({ lines: (cur.lines || []).map((l) => { if (l.id !== lineId) return l; const at = new Date().toISOString(); return { ...l, seen: { ...(l.seen || {}), [k]: on ? { at, by: whoAmI() } : { off: true, at } } }; }) }), (cur) => { const l = (cur.lines || []).find((x) => x.id === lineId); return l ? `${on ? '' : 'Quitó: '}${k === 'end' ? 'Vio terminado' : 'Vio antes de empezar'} el trabajo de ${(wById(l.wid) || l).name || ''} (${l.what || ''})` : ''; }, on ? 'Anotado' : 'Quitado');
+// «Lo vi antes de empezar» y «Lo vi terminado»: se anotan en la visita, con su foto, hasta que la nómina se cierre. No son parte
+// de lo aprobado (se pueden completar después), así que no cambian el código de control.
+const SEEN = { start: { long: 'Lo vi antes de empezar', short: 'Lo vi antes', tag: 'Antes', what: 'antes de empezar' }, end: { long: 'Lo vi terminado', short: 'Lo vi terminado', tag: 'Después', what: 'terminado' } };
+const seenFiles = (l) => Object.values((l && l.seen) || {}).flatMap((s) => [s.photoId, s.thumbId]).filter(Boolean);
+const dropFiles = async (ids) => { for (const a of ids) await assets.delete(a).catch(() => {}); };
+async function nomSetSeen(id, lineId, k, on, ph) {
+  let old = [];
+  const ok = await nomWrite(id, ['armando', 'aprobar', 'aprobada'], (cur) => {
+    const l = (cur.lines || []).find((x) => x.id === lineId);
+    if (!l) { toast('Ese trabajo ya no está en la nómina.'); return null; }
+    const at = new Date().toISOString();
+    old = seenFiles({ seen: { k: (l.seen || {})[k] || {} } });
+    return { lines: cur.lines.map((x) => (x.id === lineId ? { ...x, seen: { ...(x.seen || {}), [k]: on ? { at, by: whoAmI(), ...(ph || {}) } : { off: true, at } } } : x)) };
+  }, (cur) => { const l = cur.lines.find((x) => x.id === lineId); return `${on ? '' : 'Quitó: '}${ph ? 'Tomó la foto de' : 'Vio'} ${k === 'end' ? 'terminado' : 'antes de empezar'} el trabajo de ${(wById(l.wid) || l).name || ''} (${l.what || ''})`; }, on ? (ph ? 'Foto guardada' : 'Anotado') : 'Quitado');
+  await dropFiles(ok ? old : ph ? [ph.photoId, ph.thumbId] : []); // la foto que se cambió, o la que no se llegó a guardar
+  return ok;
+}
 async function nomSend(id) {
   const n = nomOf(id);
   if (!n) return;
@@ -5754,7 +5771,8 @@ function nomCloseList(n, v) {
     { ok: !left, text: left ? `${left === 1 ? 'Falta 1 persona' : `Faltan ${left} personas`} por cobrar (o anotar que no cobró)` : 'Todos cobraron, o se anotó que no' },
   ];
   if (needCash || !left) list.push({ ok: !needCash || (c.out !== null && c.back !== null && (!c.diff || !!String((n.cash || {}).note || '').trim())), text: !needCash ? 'No hubo efectivo' : c.out === null ? 'Falta anotar el efectivo que salió' : c.back === null ? 'Falta anotar el efectivo que volvió' : c.diff && !String((n.cash || {}).note || '').trim() ? `El efectivo no cuadra (${money(c.diff)}): falta explicar por qué` : 'El efectivo está cuadrado', go: ['nom-cash', 'Anotarlo'] });
-  if (paper) list.push({ ok: !!n.signedFileId, text: n.signedFileId ? 'La hoja firmada está adjunta' : 'Falta la foto de la hoja firmada', go: ['nom-signed', 'Adjuntarla'] });
+  // La hoja firmada vale si es de esta aprobación: si se corrigió y se aprobó otra vez, los montos son otros.
+  if (paper) { const old = !!n.signedFileId && !!n.approval && String(n.signedAt || '') < String(n.approval.at || ''); list.push({ ok: !!n.signedFileId && !old, text: old ? 'La hoja firmada es de antes de corregirla: falta la nueva' : n.signedFileId ? 'La hoja firmada está adjunta' : 'Falta la foto de la hoja firmada', go: ['nom-signed', 'Adjuntarla'] }); }
   return list;
 }
 function nomClose(id) {
@@ -5821,7 +5839,10 @@ function nomListHTML(D) {
 // La fila de una línea o de una persona: cara, quién con su monto al lado, y debajo el detalle a todo lo ancho.
 const nomRow = (o) => `<button type="button" class="nl${o.cls ? ' ' + o.cls : ''}" data-act="${o.act}" data-n="${esc(o.n)}" data-id="${esc(o.id)}">${nomFace(o.wid, o.name)}<span class="nl-mid"><span class="nl-top"><b>${esc(o.name)}</b><b class="nl-amt">${esc(o.amount)}</b></span>${o.text || o.under ? `<span class="nl-top"><span>${esc(o.text || '')}</span>${o.under || ''}</span>` : ''}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}${o.pills || ''}</span></button>`;
 const nomSec = (title, total, inner, act, hint) => `<section class="card nom-sec"><div class="nom-h"><h2>${esc(title)}</h2>${total ? `<b class="mono">${esc(total)}</b>` : ''}</div>${hint ? `<p class="hint">${hint}</p>` : ''}${inner}${act ? `<div>${act}</div>` : ''}</section>`;
-const nomSeenPill = (n, l) => { const s = nomSeen(n, l.id); return `<span class="nl-pills">${s.end ? `<span class="pill pagada">${ICON.check} Visto terminado</span>` : s.start ? '<span class="pill pendiente">Visto antes, falta terminado</span>' : '<span class="pill pendiente">Nadie lo ha visto</span>'}</span>`; };
+const nomSeenPill = (n, l) => {
+  const s = nomSeen(n, l.id), ph = ['start', 'end'].filter((k) => s[k] && s[k].thumbId).map((k) => `<span class="nl-ph"><img src="${esc(assetUrl(s[k].thumbId))}" alt="Foto: ${SEEN[k].what}" loading="lazy"><i>${SEEN[k].tag}</i></span>`).join('');
+  return `<span class="nl-pills">${s.end ? `<span class="pill pagada">${ICON.check} Visto terminado</span>` : s.start ? '<span class="pill pendiente">Visto antes, falta terminado</span>' : '<span class="pill pendiente">Nadie lo ha visto</span>'}</span>${ph ? `<span class="nl-phs">${ph}</span>` : ''}`;
+};
 const nomJobText = (l) => [l.what, l.place, l.qty].filter(Boolean).join(' · ');
 const nomJobSub = (l) => [nomDates(l), NOM_TIME[l.time] || '', l.by ? 'lo autorizó ' + l.by : ''].filter(Boolean).join(' · ');
 
@@ -5837,7 +5858,7 @@ function nomDetailHTML(n, D) {
   const two = (a, b) => `<div class="nom-2"><div class="nom-col">${a}</div><div class="nom-col">${b}</div></div>`;
   const payBox = st === 'aprobada' || st === 'cerrada' ? two(nomPaysHTML(n, v, c), nomCashHTML(n, v, c) + (st === 'aprobada' ? nomCloseHTML(n, v) : '')) : '';
   return head + payBox + two(nomSumHTML(v), prev ? nomDiffHTML(v, prev) : '<div class="card"><h2>Qué cambió desde la anterior</h2><p class="hint">Es la primera nómina de esta obra en la app: no hay otra para comparar.</p></div>')
-    + nomWarnsHTML(n, v) + (arm ? nomPendingHTML(n, v) : st === 'aprobada' || st === 'aprobar' ? nomDriftHTML(n) : '') + nomPeopleHTML(n, v) + nomLinesHTML(n, v, arm) + nomDocsHTML(n, v) + nomHistHTML(n) + nomDelHTML(n);
+    + nomWarnsHTML(n, v) + (arm ? nomPendingHTML(n, v) : st !== 'armando' ? nomDriftHTML(n) : '') + nomPeopleHTML(n, v) + nomLinesHTML(n, v, arm) + nomDocsHTML(n, v) + nomHistHTML(n) + nomDelHTML(n);
 }
 // En qué va y qué toca ahora.
 function nomStateHTML(n, v, ck, c) {
@@ -5898,7 +5919,7 @@ function nomDriftHTML(n) {
   // Lo que otro aparato anotó, cambió o quitó cuando ya estaba mandada: no entra en lo aprobado.
   const who = (l) => nomLineWho({ ...l, name: (wById(l.wid) || l).name || '' }), late = (n.lines || []).filter((l) => !n.frozen.lines.some((x) => x.id === l.id && x.at === l.at)).concat(n.frozen.lines.filter((x) => !(n.lines || []).some((l) => l.id === x.id)));
   return (late.length ? `<div class="msg warn">${ICON.alert}<span>En otro aparato se anotó, cambió o quitó algo después de mandarla, y lo aprobado no lo tiene: ${esc(listY(late.map(who), 4))}. Si va en esta, toca «Corregir»; si no, anótalo en la próxima.</span></div>` : '')
-    + (d.length ? `<div class="msg hint">${ICON.alert}<span>El pase de lista cambió después de mandarla (${esc(listY(d, 6))}). Lo aprobado no cambia; la diferencia sale para agregarla en la próxima nómina.</span></div>` : '');
+    + (d.length ? `<div class="msg hint">${ICON.alert}<span>El pase de lista cambió después de mandarla (${esc(listY(d, 6))}). Lo aprobado no cambia; la diferencia va en la nómina siguiente.</span></div>` : '');
 }
 function nomPeopleHTML(n, v) {
   const id = n.id, meta = (p) => [p.role, p.late ? plural(p.late, 'tarde', 'tardes') : '', p.absent ? plural(p.absent, 'falta', 'faltas') : ''].filter(Boolean).join(' · ');
@@ -5997,7 +6018,7 @@ function openNomJob(nid, lineId, pre = {}) {
   if (lineId && !l) return;
   const edit = canEdit() && (!n || nomSt(n) === 'armando'), dis = edit ? '' : ' disabled', people = attSheetWorkers(sh), from = sh.start, to = attEnd(sh);
   const today = todayISO(), d = l || { wid: pre.wid || '', day: pre.day || (today >= from && today <= to ? today : to), to: '', time: 'dia', way: 'oficio', price: null, amount: null, replaces: false, what: '', place: '', qty: '', by: '' };
-  const seen = l ? nomSeen(n, l.id) : {}, sb = (k, label) => { const s = seen[k]; return `<button type="button" class="btn seen" data-act="nj-seen" data-k="${k}" aria-pressed="${!!s}"${canEdit() && (!n || nomSt(n) !== 'cerrada') ? '' : ' disabled'}>${ICON.check}<span>${label}<small>${s ? esc(`${nomWhen(s.at)} · ${s.by || ''}`) : 'sin anotar'}</small></span></button>`; };
+  const seen = l ? nomSeen(n, l.id) : {}, sb = (k) => `<div class="sb" id="nj-sb-${k}">${seenBlock(k, seen[k], { n: nid, id: lineId, can: canEdit() && (!n || nomSt(n) !== 'cerrada') })}</div>`;
   const multi = !!(d.to && d.to > d.day);
   openSheet(`<form id="nj-form" autocomplete="off">${sheetHead(l ? 'Trabajo aparte' : 'Nuevo trabajo aparte')}<div class="sheet-b">
     ${l && n && !edit ? `<p class="usage">La ${esc(nomNo(n))} está «${esc(NOM_LABEL[nomSt(n)].toLowerCase())}»: el trabajo ya no se cambia${nomSt(n) !== 'cerrada' ? ', pero puedes anotar que lo viste' : ''}.</p>` : ''}
@@ -6018,11 +6039,57 @@ function openNomJob(nid, lineId, pre = {}) {
     </div>
     <div class="msg" id="nj-res" aria-live="polite"><span></span></div>
     <h3 class="h2">¿Alguien lo fue a ver?</h3>
-    <p class="hint">Anótalo en la visita. Lo que nadie vio sale en «Para revisar», y quien aprueba lo ve.</p>
-    <div class="seen-row" id="nj-seen">${sb('start', 'Lo vi antes de empezar')}${sb('end', 'Lo vi terminado')}</div>
+    <p class="hint">Anótalo en la visita, con su foto. Lo que nadie vio sale en «Para revisar», y quien aprueba ve las fotos.</p>
+    <div class="seen-row" id="nj-seen">${sb('start')}${sb('end')}</div>
     ${l && edit ? `<div><button type="button" class="btn danger sm" data-act="nom-line-del" data-n="${esc(nid)}" data-id="${esc(lineId)}">${ICON.trash} Quitar este trabajo</button></div>` : ''}
-  </div>${edit ? `<div class="sheet-f"><button type="submit" class="btn primary block">${l ? 'Guardar' : 'Agregar a la nómina'}</button></div>` : ''}</form>${nomDl('dl-nj-what', njPrev('what'))}${nomDl('dl-nj-place', njPrev('place'))}${nomDl('dl-nj-by', uniqList([...njPrev('by'), ...S.orders.map((o) => o.requestedBy)]).slice(0, 80))}`, { type: 'nomjob', id: lineId || 'nuevo', nid: n ? n.id : '', sheetId: sh.id, line: lineId || '', time: d.time, way: d.way, seen: {} });
+  </div>${edit ? `<div class="sheet-f"><button type="submit" class="btn primary block">${l ? 'Guardar' : 'Agregar a la nómina'}</button></div>` : ''}</form>${nomDl('dl-nj-what', njPrev('what'))}${nomDl('dl-nj-place', njPrev('place'))}${nomDl('dl-nj-by', uniqList([...njPrev('by'), ...S.orders.map((o) => o.requestedBy)]).slice(0, 80))}`, { type: 'nomjob', id: lineId || 'nuevo', nid: n ? n.id : '', sheetId: sh.id, line: lineId || '', time: d.time, way: d.way, seen: {}, ph: {} });
   njRefresh();
+}
+// Cada visita: el botón para anotarla y su foto. Si el trabajo todavía no se ha agregado (sin `id`), espera en la hoja.
+function seenBlock(k, s, o) {
+  const T = SEEN[k], at = ` data-n="${esc(o.n || '')}" data-id="${esc(o.id || '')}" data-k="${k}"`, src = s ? s.url || (s.thumbId ? assetUrl(s.thumbId) : '') : '';
+  return `<button type="button" class="btn seen${o.sm ? ' sm' : ''}" data-act="seen"${at} aria-pressed="${!!s}"${o.can ? '' : ' disabled'}>${ICON.check}<span>${o.sm ? T.short : `${T.long}<small>${!s ? 'sin anotar' : o.id ? esc(`${nomWhen(s.at)} · ${s.by || ''}`) : 'se guarda al agregarlo'}</small>`}</span></button>`
+    + (src ? `<button type="button" class="preview" data-act="seen-view"${at}><img src="${esc(src)}" alt="Foto: ${T.what}"><span class="preview-tag">${T.tag}</span></button>` : '')
+    + (o.can ? `<button type="button" class="btn sm ghost" data-act="seen-photo"${at}>${ICON.cam} ${src ? 'Tomar otra' : o.sm ? 'Foto' : 'Tomar la foto'}</button>` : '');
+}
+function seenDraw(k, s) {
+  const el = $('#nj-sb-' + k), q = S.sheet;
+  if (!el || !q || q.type !== 'nomjob') return;
+  el.innerHTML = seenBlock(k, s, { n: q.nid, id: q.line, can: true });
+  el.firstElementChild.focus({ preventScroll: true });
+}
+async function seenToggle(t) {
+  const { n: nid, id, k } = t.dataset, on = t.getAttribute('aria-pressed') !== 'true', q = S.sheet && S.sheet.type === 'nomjob' ? S.sheet : null;
+  const was = id ? (((nomOf(nid) || {}).lines || []).find((l) => l.id === id) || {}).seen : q && q.ph;
+  // Con foto, quitarlo borra la foto: se pide un segundo toque.
+  if (!on && was && was[k] && (was[k].photoId || was[k].blob) && t.dataset.armed !== '1') { t.dataset.armed = '1'; t.querySelector('span').textContent = '¿Quitarlo con su foto? Toca otra vez'; return; }
+  if (!id) {
+    if (!q) return;
+    if (q.ph[k]) { URL.revokeObjectURL(q.ph[k].url); delete q.ph[k]; }
+    if (on) q.seen[k] = new Date().toISOString(); else delete q.seen[k];
+    seenDraw(k, on ? {} : null);
+  } else if (await nomSetSeen(nid, id, k, on) && q && S.sheet === q) seenDraw(k, on ? { at: new Date().toISOString(), by: whoAmI() } : null);
+}
+let seenFor = null; // para qué trabajo es la foto que se está tomando
+const seenUpload = async (b) => { const up = await assets.upload(b.blob, { type: 'image/jpeg' }), th = await assets.upload(b.thumb, { type: 'image/jpeg' }); return { photoId: up.id, thumbId: th.id }; };
+async function seenPhoto(file) {
+  const f = seenFor, q = S.sheet && S.sheet.type === 'nomjob' ? S.sheet : null;
+  seenFor = null;
+  if (!f) return;
+  toast('Guardando la foto…');
+  try {
+    const img = await loadImage(file), b = { blob: await canvasToJpeg(scaledCanvas(img, 1600), 0.82), thumb: await canvasToJpeg(scaledCanvas(img, 480), 0.75) };
+    if (f.id) {
+      const ph = await seenUpload(b);
+      if (await nomSetSeen(f.n, f.id, f.k, true, ph) && q && S.sheet === q) seenDraw(f.k, { at: new Date().toISOString(), by: whoAmI(), ...ph });
+    } else if (q && S.sheet === q) {
+      if (q.ph[f.k]) URL.revokeObjectURL(q.ph[f.k].url);
+      q.ph[f.k] = { ...b, url: URL.createObjectURL(b.thumb) };
+      q.seen[f.k] = new Date().toISOString();
+      seenDraw(f.k, { url: q.ph[f.k].url });
+      toast('Foto lista: se guarda al agregar el trabajo');
+    }
+  } catch (e) { console.error(e); toast(e instanceof UserError ? e.message : 'No se pudo guardar la foto. ' + upErr(e) + '.'); }
 }
 // El trabajo como está escrito en la hoja ahora mismo.
 function njDraft() {
@@ -6060,17 +6127,9 @@ async function saveNomJob() {
   let nid = s.nid;
   if (!nid) { const sh = S.asistencia.find((x) => x.id === s.sheetId); await flushAtt(); const n = sh && (await nomCreate(sh)); if (!n) return; nid = n.id; }
   const now = new Date().toISOString(), seen = {};
-  for (const k of ['start', 'end']) if (s.seen[k]) seen[k] = { at: now, by: whoAmI() };
+  try { for (const k of ['start', 'end']) if (s.seen[k]) seen[k] = { at: s.seen[k], by: whoAmI(), ...(s.ph[k] ? await seenUpload(s.ph[k]) : {}) }; } catch (e) { console.error(e); toast('No se pudo guardar la foto. ' + upErr(e) + '.'); await dropFiles(seenFiles({ seen })); return; }
   const line = { ...d, id: s.line || newKey(), at: now, who: whoAmI(), ...(s.line ? {} : { seen }) };
-  if (await nomSaveLine(nid, line, s.line ? 'Trabajo guardado' : 'Trabajo aparte agregado')) closeSheet();
-}
-async function njToggleSeen(b) {
-  const s = S.sheet, k = b.dataset.k, on = b.getAttribute('aria-pressed') !== 'true';
-  if (s.line && !(await nomSetSeen(s.nid, s.line, k, on))) return;
-  if (on) s.seen[k] = true; else delete s.seen[k];
-  if (S.sheet !== s) return;
-  b.setAttribute('aria-pressed', String(on));
-  const sm = b.querySelector('small'); if (sm) sm.textContent = on ? (s.line ? `${nomWhen(new Date().toISOString())} · ${whoAmI()}` : 'se guarda al agregarlo') : 'sin anotar';
+  if (await nomSaveLine(nid, line, s.line ? 'Trabajo guardado' : 'Trabajo aparte agregado')) { for (const p of Object.values(s.ph)) URL.revokeObjectURL(p.url); closeSheet(); } else await dropFiles(seenFiles({ seen }));
 }
 
 /* ---------- nómina: avance de un maestro ---------- */
@@ -6415,7 +6474,7 @@ async function attachNomSigned(id, file) {
 // Los trabajos aparte de un día, para anotar en la visita si se vieron antes de empezar y terminados.
 function attJobsHTML(sh, k, edit) {
   const n = nomOfSheet(sh.id), day = attDate(sh, k), st = n ? nomSt(n) : 'armando', list = n ? nomView(n).lines.filter((l) => l.t === 'aparte' && l.day <= day && (l.to > l.day ? l.to : l.day) >= day) : [];
-  const rows = list.map((l) => { const s = nomSeen(n, l.id), b = (kk, label) => `<button type="button" class="btn sm seen" data-act="att-seen" data-n="${esc(n.id)}" data-id="${esc(l.id)}" data-k="${kk}" aria-pressed="${!!s[kk]}"${edit && st !== 'cerrada' ? '' : ' disabled'}>${ICON.check} ${label}</button>`; return `<div class="aj"><button type="button" class="aj-t" data-act="nom-line" data-n="${esc(n.id)}" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><span>${esc(nomJobText(l))}</span><small>${esc([NOM_TIME[l.time], l.err ? 'falta corregir: ' + l.err : money(l.amount)].join(' · '))}</small></button><div class="aj-b">${b('start', 'Lo vi antes')}${b('end', 'Lo vi terminado')}</div></div>`; }).join('');
+  const rows = list.map((l) => { const s = nomSeen(n, l.id), b = (kk) => `<div class="sb">${seenBlock(kk, s[kk], { n: n.id, id: l.id, sm: true, can: edit && st !== 'cerrada' })}</div>`; return `<div class="aj"><button type="button" class="aj-t" data-act="nom-line" data-n="${esc(n.id)}" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><span>${esc(nomJobText(l))}</span><small>${esc([NOM_TIME[l.time], l.err ? 'falta corregir: ' + l.err : money(l.amount)].join(' · '))}</small></button><div class="aj-b">${b('start')}${b('end')}</div></div>`; }).join('');
   const add = edit && st === 'armando' ? `<button type="button" class="btn sm" data-act="att-job" data-id="${esc(sh.id)}" data-d="${day}">${ICON.plus} Trabajo aparte de este día</button>` : '';
   return rows || add ? `<div class="att-jobs">${rows ? `<h3 class="h2">Trabajos aparte de este día</h3>${rows}` : ''}${add ? `<div>${add}</div>` : ''}</div>` : '';
 }
@@ -6461,7 +6520,7 @@ function nomClick(a, t) {
     case 'nom-line-del':
       // Dos toques, para no quitarla por accidente.
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = '¿Quitar? Toca otra vez'; break; }
-      nomDropLine(nid, id).then((ok) => { if (ok) closeSheet(); }); break;
+      { const dead = seenFiles(((n && n.lines) || []).find((l) => l.id === id)); nomDropLine(nid, id).then((ok) => { if (ok) { closeSheet(); dropFiles(dead); } }); } break;
     case 'nom-pend': { const x = n && nomPending(n, nomView(n)).find((y) => y.key === id); if (x) { t.disabled = true; nomSaveLine(nid, { id: x.key, t: 'ajuste', wid: x.wid, name: x.name, amount: x.amount, why: x.why, ref: x.ref, at: new Date().toISOString(), who: whoAmI() }, 'Agregado a esta nómina'); } break; }
     case 'nom-send': t.disabled = true; nomSend(nid).finally(() => { if (t.isConnected) t.disabled = false; }); break;
     case 'nom-reopen': nomReopen(nid); break;
@@ -6493,11 +6552,12 @@ function nomClick(a, t) {
     case 'nj-time': S.sheet.time = t.dataset.v; njRefresh(); break;
     case 'nj-way': S.sheet.way = t.dataset.v; njRefresh(); break;
     case 'nj-more': $('#nj-to-w').hidden = false; $('#nj-more-w').remove(); $('#nj-day-l').textContent = 'Desde el'; $('#nj-to').focus(); break;
-    case 'nj-seen': njToggleSeen(t); break;
+    case 'seen': seenToggle(t); break;
+    case 'seen-photo': seenFor = { n: nid, id, k: t.dataset.k }; $('#seen-input').click(); break;
+    case 'seen-view': { const l = n && (n.lines || []).find((x) => x.id === id), k = t.dataset.k, s = l && nomSeen(n, id)[k]; if (s && s.photoId) showFile({ title: `${(wById(l.wid) || l).name || ''}, ${l.what || ''} (${SEEN[k].tag.toLowerCase()})`, fileId: s.photoId, fileType: 'image/jpeg' }); break; }
     case 'nx-sign': S.sheet.sign = t.dataset.v; for (const b of $$('#nx-sign button')) b.setAttribute('aria-pressed', String(b === t)); break;
     case 'na-giveback': { const g = $('#na-gross'), r = $('#na-ret'); if (!g.value.trim()) g.value = '0'; r.value = amountInput(-Number(t.dataset.v)); r.dataset.own = '1'; naRefresh(); break; }
     case 'att-job': openNomJob((nomOfSheet(id) || {}).id || '', null, { sheetId: id, day: t.dataset.d }); break;
-    case 'att-seen': nomSetSeen(nid, id, t.dataset.k, t.getAttribute('aria-pressed') !== 'true'); break;
     case 'ma-list': closeSheet(); openMaestros(n ? n.projectId : ''); break;
     case 'ma-new': openMaestro(null, { pid: t.dataset.p, kind: t.dataset.k }); break;
     case 'ma-open': openMaestro(id); break;
@@ -6536,7 +6596,7 @@ const nomLeave = () => { S.nominaId = null; S.nomDel = false; S.nomRet = null; S
 const NOM_FORMS = { 'nn-form': saveNomNumber, 'nj-form': saveNomJob, 'na-form': saveNomAdvance, 'nx-form': saveNomAdjust, 'nf-form': saveNomFixed, 'ma-form': saveMaestro, 'ns-form': saveNomSign, 'nc-form': saveNomCash };
 
 /* ---------- nómina: PDF y Excel ---------- */
-const seenBy = (s) => `${fmtDayMon(localDay(new Date(s.at)))} ${timeFmt.format(new Date(s.at))}${s.by ? ` (${String(s.by).split(' · ')[0].split('@')[0]})` : ''}`;
+const seenBy = (s) => `${fmtDayMon(localDay(new Date(s.at)))} ${timeFmt.format(new Date(s.at))}${s.by ? ` (${String(s.by).split(' · ')[0].split('@')[0]})` : ''}${s.photoId ? ', con foto' : ''}`;
 const nomSeenText = (n, l) => { const s = nomSeen(n, l.id); return [s.start ? 'Antes: ' + seenBy(s.start) : '', s.end ? 'Terminado: ' + seenBy(s.end) : ''].filter(Boolean).join('. ') || 'Nadie lo ha visto'; };
 const nomMethod = (m) => (NOM_METHODS.find((x) => x[0] === (m || 'efectivo')) || NOM_METHODS[0])[1];
 // Lo que se ve en cada día: 1, 0.5, x (no vino), Ap (ese día va como trabajo aparte) o nada si no se marcó.
@@ -6676,6 +6736,28 @@ async function nomPdf(n) {
     if (cash.out !== null) { T([`Salió en efectivo ${money(cash.out)}${k.outBy ? ` (${k.outBy})` : ''}`, `entregado con firma ${money(cash.given)}`, cash.back !== null ? `volvió ${money(cash.back)}${k.backTo ? ` (${k.backTo})` : ''}` : '', cash.diff ? `${cash.diff < 0 ? 'faltan' : 'sobran'} ${money(Math.abs(cash.diff))}: ${k.note || ''}` : cash.diff === 0 ? 'cuadra' : ''].filter(Boolean).join('  ·  '), M, y, 8, bold, cash.diff ? red : ink); y -= 6; }
     y -= 44;
     [['Entregó el dinero', k.outBy || ''], ['Recibió lo que volvió', k.backTo || '']].forEach(([l, name], j) => { const x = M + j * 263; line(x, x + 210, y, 0.8, ink); T(l, x, y - 10, 7.5, bold, grey); T(fit(name, font, 8, 110), x + wid(l, 7.5, bold) + 6, y - 10, 8); });
+  }
+  // Las fotos de las visitas: antes y después de cada trabajo aparte, dos trabajos por fila.
+  const shots = of('aparte').map((l) => ({ l, s: nomSeen(n, l.id) })).filter((q) => ['start', 'end'].some((k) => q.s[k] && q.s[k].photoId));
+  if (shots.length) {
+    const cw = 360, iw = 174, ih = 131, bh = ih + 50;
+    const pic = async (id) => { try { return await out.embedJpg(await (await canvasToJpeg(scaledCanvas(await loadImage(await getBlob(id)), 900), 0.72)).arrayBuffer()); } catch (e) { console.warn('foto', e); return null; } };
+    newPage();
+    T('Fotos de los trabajos aparte', M, y - 14, 15, bold); y -= 28;
+    for (let i = 0; i < shots.length; i++) {
+      if (i && i % 2 === 0) y -= bh;
+      if (i % 2 === 0) room(bh);
+      const { l, s } = shots[i], x0 = M + (i % 2) * (cw + 16);
+      T(fit(`${l.name}: ${l.what || ''}`, bold, 8.5, cw), x0, y - 8, 8.5, bold);
+      T(fit([l.place, l.qty, nomDates(l), money(l.amount)].filter(Boolean).join(' · '), font, 7.5, cw), x0, y - 18, 7.5, font, grey);
+      for (const [j, k] of ['start', 'end'].entries()) {
+        const q = s[k], x = x0 + j * (iw + 12), yt = y - 24, img = q && q.photoId ? await pic(q.photoId) : null;
+        pg.drawRectangle({ x, y: yt - ih, width: iw, height: ih, color: band, borderColor: rule, borderWidth: 0.5 });
+        if (img) { const z = Math.min(iw / img.width, ih / img.height); pg.drawImage(img, { x: x + (iw - img.width * z) / 2, y: yt - ih + (ih - img.height * z) / 2, width: img.width * z, height: img.height * z }); }
+        else Ct(q && q.photoId ? 'La foto no está en este aparato' : 'Sin foto', x + iw / 2, yt - ih / 2 - 3, 7.5, font, grey);
+        T(fit(`${SEEN[k].tag}: ${q ? seenBy(q).replace(', con foto', '') : 'nadie lo vio'}`, font, 7, iw), x, yt - ih - 9, 7, font, grey);
+      }
+    }
   }
   stampPages(out, font, rgb, `${nomNo(n)} · ${proj}${n.hash ? ' · Código ' + n.hash : ''}`, { x: M, y: 12 });
   return out.save();
@@ -7522,7 +7604,7 @@ const rawDoc = (o) => { const { id, ...rest } = o; return rest; };
 function toTrash(kind, doc, label, extra = {}) {
   return db.collection('papelera').doc().set({ kind, srcId: doc.id, data: rawDoc(doc), label: String(label || '').slice(0, 160), extra, deletedAt: new Date().toISOString() });
 }
-const trashFiles = (e) => { const d = e.data || {}; return [d.fileId, d.thumbId, d.xmlId, d.origFileId, d.signedFileId, d.signedThumbId, d.outPhotoId, d.inPhotoId, ...(d.extraPages || []).flatMap((x) => [x.fileId, x.thumbId])].filter(Boolean); };
+const trashFiles = (e) => { const d = e.data || {}; return [d.fileId, d.thumbId, d.xmlId, d.origFileId, d.signedFileId, d.signedThumbId, d.outPhotoId, d.inPhotoId, ...(d.extraPages || []).flatMap((x) => [x.fileId, x.thumbId]), ...(e.kind === 'nomina' ? (d.lines || []).flatMap(seenFiles) : [])].filter(Boolean); };
 const trashLeft = (e) => Math.max(0, TRASH_DAYS - Math.floor((Date.now() - (Date.parse(e.deletedAt || '') || 0)) / 864e5));
 async function restoreTrash(entryId) {
   const e = S.papelera.find((x) => x.id === entryId);
@@ -9727,6 +9809,7 @@ function bind() {
   $('#file-input').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) addFiles(files); });
   $('#restore-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });
   $('#logo-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) setLogo(f); });
+  $('#seen-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) seenPhoto(f); });
   $('#signed-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f && S.sheet && S.sheet.type === 'order' && S.sheet.id) attachSigned(S.sheet.id, f); else if (f && S.sheet && S.sheet.type === 'tr' && S.sheet.id) { attachTrSigned(S.sheet.id, f, S.trPhotoKind || 'signed'); S.trPhotoKind = null; } else if (f && nomSignedFor && S.tab === 'nominas' && !S.sheet) attachNomSigned(nomSignedFor, f); nomSignedFor = null; });
   $('#page-input').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; const inv = pageTarget; pageTarget = null; if (files.length && inv) addPages(inv, files); });
   $('#cond-input').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; const inv = condTarget; condTarget = null; if (files.length) addConduceFiles(files, inv); });
