@@ -384,7 +384,7 @@
     for (let i = 0; i < paths.length; i += 20) {
       const r = await api(`/rest/v1/docs?select=path,data,deleted&path=in.(${paths.slice(i, i + 20).map((p) => encodeURIComponent(`"${p}"`)).join(',')})`);
       for (const row of await r.json()) {
-        if (row.deleted || !row.data || !dirty.has(row.path)) continue;
+        if (row.deleted || !row.data || !row.path.startsWith('nominas/') || !dirty.has(row.path)) continue;
         const cur = cache.get(row.path);
         if (cur === undefined && !firm(row.data)) continue; // se borró aquí
         const next = cur === undefined ? row.data : mergeNom(cur, row.data); // ya aprobada en otro aparato: no se borra, vuelve
